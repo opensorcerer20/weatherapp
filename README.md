@@ -1,4 +1,4 @@
-## Weather App (or, Is It Good Weather For Cycling)
+# Weather App (or, Is It Good Weather For Cycling)
 
 I used Github Copilot to code a weather graph using data from [Open-Meteo](https://open-meteo.com/) so I could determine when in the near future I can plan to go cycling.
 
@@ -22,4 +22,22 @@ And here is one using current data:
 
 <img width="1245" height="363" alt="Screenshot 2025-12-08 at 10 18 08" src="https://github.com/user-attachments/assets/0c8ad754-52d9-4a68-b64a-8998e03012a3" />
 
+# Changelog
 
+## v2
+
+- A quick split off v1 removing the sample data, a setup for v3
+
+## v3 (shift to use Claude Code)
+
+- Working on making a separate visual for each set of highlights
+- Future desire: someone can input whatever weather data and highlight needs to see when weather is favorable for their conditions
+- **Min/max highlight ranges**: Temperature, cloud, rain and wind highlights now each use a hard-coded minimum and maximum, passed into the graph function, instead of only a minimum.
+- **Simpler controls**: Removed the minimum temperature and wind fields and all of the highlight and line checkboxes, so only the location fields remain.
+- **Sample data option**: Added built-in sample data and a `showSampleData` flag (currently on) that draws it in place of live weather, to show the min/max ranges working.
+- **Separate sample ranges**: Gave the sample data its own highlight ranges and restored the live weather ranges to minimums only.
+- **Automated graph tests**: Added Playwright tests, run with `npm test`, that check the graph's highlights and appearance for different inputs, while the app itself still needs no install.
+
+## potential v4
+
+- Make it so house contractors can input weather conditions to know which days are favorable for the work they need to do, including: construction, painting, yard work
