@@ -71,6 +71,12 @@ const GRAPH_COLORS = {
 
 // Highlight an hour when min <= value <= max. null = no limit on that side.
 const HIGHLIGHT_RANGES = {
+  temp: { min: 70, max: null }, // °F, daytime hours only
+  cloud: { min: 80, max: null }, // %
+  precip: { min: 40, max: null }, // % probability
+  wind: { min: 17, max: null }, // mph
+};
+const HIGHLIGHT_RANGES_SAMPLE = {
   temp: { min: 70, max: 90 }, // °F, daytime hours only
   cloud: { min: 50, max: 80 }, // %
   precip: { min: 30, max: 80 }, // % probability
@@ -336,7 +342,7 @@ async function fetchTemperatureGraph(latitude, longitude, hours) {
         drawTemperatureGraph({
           divId: "#weather-graph",
           ...sampleData,
-          highlightRanges: HIGHLIGHT_RANGES,
+          highlightRanges: HIGHLIGHT_RANGES_SAMPLE,
         });
       } else {
         drawTemperatureGraph({
