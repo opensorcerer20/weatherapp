@@ -15,32 +15,37 @@ Current work is on **v3 only**: `index_v3.html` and `weatherapp_v3.js`. Leave v1
 
 ## How v3 works
 
-- `drawTemperatureGraph({ divId, times, temps, cloudCover, precipProb, windSpeed, highlightRanges })` draws one graph into one div. Ranges are passed in so each visual can have its own.
-- Ranges are `{ min, max }`, inclusive; `null` means no limit on that side. `HIGHLIGHT_RANGES` is for live data and `HIGHLIGHT_RANGES_SAMPLE` for sample data.
+- `index_v3.html` calls `createWeatherGraphs([{ title, data, highlightRanges }, ...])`, which builds one graph per item in `#weather-graphs`, with its title and min/max settings above it. `data` is `"live"` or an object shaped like `sampleData`.
+- `drawLiveGraphs(lat, lon)` fetches the weather once and draws every live graph. It runs on page load, on location change and hourly, and ignores responses made outdated by a newer request.
+- `drawTemperatureGraph({ divId, times, temps, cloudCover, precipProb, windSpeed, highlightRanges })` draws one graph into one div.
+- Ranges are `{ min, max }`, inclusive; `null` or omitted means no limit on that side. A metric left out of `highlightRanges` is not highlighted.
 - Each hour gets one highlight, in priority order: rain, wind, cloud, temperature. Temperature only highlights from 8:00 to 18:00.
-- `showSampleData` in `fetchTemperatureGraph` switches between sample data and live weather.
 
 ## Tests
 
 - `npm test` runs the Playwright tests in `tests/`. First-time setup: `npm install`, then `npx playwright install chromium`.
 - `npm run test:update` re-saves the reference images. Use it only for intentional visual changes, and look at the new images. They are macOS-specific.
+- `tests/draw-graph.spec.js` covers drawing one graph; `tests/multiple-graphs.spec.js` covers the page's list of graphs with a fake weather service. Shared code is in `tests/helpers.js`.
 - Tests use their own data (`tests/fixtures/sample-data.json`) and ranges, not the app's.
 
 ## v3 status
 
 Done:
 1. Hard-coded min/max highlight ranges; old highlight fields and checkboxes removed
-2. Sample data with its own ranges, behind `showSampleData`
+2. Sample data with its own ranges, behind a `showSampleData` flag (since replaced by step 4)
 3. Playwright tests for `drawTemperatureGraph`
+4. Multiple visuals, configured in `index_v3.html`
 
 Next (wait for the user to ask):
-- Pass data and highlight preferences from `index_v3.html` to create multiple visuals
+- Check whether the user's use cases (`temp/weathergo_use_cases.md`, not in git) are supported by separate visuals. Known gaps:
+  - Wind gusts, humidity and severe weather alerts are not requested
+  - Each metric has one range, so "highlight outside 50-90°F" isn't possible
+  - Temperature highlights only show from 8:00 to 18:00
+  - Only one highlight shows per hour, hiding overlapping problems
 
 Later:
 - Let people specify the min and max values to highlight
 - Let people highlight favorable conditions
-- Give each visual its own specifications, rather than one visual whose specifications vary
 
 Known issues:
 - The last hour on the graph is never highlighted because its highlight has a width of 0. The user chose to leave this for now; it is recorded as a `test.fail()` test. Remove that marker when fixing it.
-- `showSampleData` is `true`, so the app shows sample data instead of live weather.

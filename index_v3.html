@@ -13,7 +13,23 @@
       font-family: Arial, Helvetica, sans-serif;
       text-align: center;
     }
+    h2 {
+      margin: 30px auto 0 auto;
+      color: #eeeeee;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 20px;
+      text-align: center;
+    }
+    .highlight-settings {
+      margin: 8px 20px 0 20px;
+      color: #bbbbbb;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 14px;
+      text-align: center;
+    }
     .weather-graph {
+      color: #eeeeee;
+      font-family: Arial, Helvetica, sans-serif;
       margin: 20px auto;
       max-width: 1200px;
       padding: 20px;
@@ -84,6 +100,32 @@
     <input type="text" id="longitude" value="-97.74" />
     <button id="submit-location">Update Location</button>
   </div>
-  <div id="weather-graph" class="weather-graph"></div>
+  <div id="weather-graphs"></div>
+  <script>
+    // Add a visual by adding an item to this list.
+    // Hours are highlighted when min <= value <= max; null means no limit.
+    createWeatherGraphs([
+      {
+        title: "Cycling (live weather)",
+        data: "live",
+        highlightRanges: {
+          temp: { min: 70, max: null }, // °F, daytime hours only
+          cloud: { min: 80, max: null }, // %
+          precip: { min: 40, max: null }, // % probability
+          wind: { min: 17, max: null }, // mph
+        },
+      },
+      {
+        title: "Sample data",
+        data: sampleData,
+        highlightRanges: {
+          temp: { min: 70, max: 90 },
+          cloud: { min: 50, max: 80 },
+          precip: { min: 30, max: 80 },
+          wind: { min: 12, max: 18 },
+        },
+      },
+    ]);
+  </script>
 </body>
 </html>

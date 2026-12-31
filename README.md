@@ -37,6 +37,8 @@ And here is one using current data:
 - **Sample data option**: Added built-in sample data and a `showSampleData` flag (currently on) that draws it in place of live weather, to show the min/max ranges working.
 - **Separate sample ranges**: Gave the sample data its own highlight ranges and restored the live weather ranges to minimums only.
 - **Automated graph tests**: Added Playwright tests, run with `npm test`, that check the graph's highlights and appearance for different inputs, while the app itself still needs no install.
+- **Multiple visuals**: `index_v3.html` now lists the visuals to show, each with its own title, data (live or supplied) and highlight ranges, replacing the `showSampleData` flag and bringing back live weather.
+- **Highlight settings shown**: Each visual now lists its min/max highlight settings below its title.
 
 ## potential v4
 

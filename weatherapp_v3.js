@@ -69,22 +69,14 @@ const GRAPH_COLORS = {
   wind: "#ff6b6b",
 };
 
-// Highlight an hour when min <= value <= max. null = no limit on that side.
-const HIGHLIGHT_RANGES = {
-  temp: { min: 70, max: null }, // °F, daytime hours only
-  cloud: { min: 80, max: null }, // %
-  precip: { min: 40, max: null }, // % probability
-  wind: { min: 17, max: null }, // mph
-};
-const HIGHLIGHT_RANGES_SAMPLE = {
-  temp: { min: 70, max: 90 }, // °F, daytime hours only
-  cloud: { min: 50, max: 80 }, // %
-  precip: { min: 30, max: 80 }, // % probability
-  wind: { min: 12, max: 18 }, // mph
-};
+// Hours of live weather shown on each graph
+const LIVE_GRAPH_HOURS = 96;
 
-function isInRange(value, { min, max }) {
-  if (value == null) return false;
+// True when min <= value <= max. A null or omitted min or max means no limit on
+// that side. No range at all means the metric is never highlighted.
+function isInRange(value, range) {
+  if (!range || value == null) return false;
+  const { min = null, max = null } = range;
   return (min === null || value >= min) && (max === null || value <= max);
 }
 
@@ -112,7 +104,7 @@ function updateLocation(lat, lon) {
     weatherCache.clear();
   }
 
-  fetchTemperatureGraph(lat, lon, 96);
+  drawLiveGraphs(lat, lon);
 }
 
 // Cache for weather data with 15-minute expiration using localStorage
@@ -261,109 +253,162 @@ function degreeToDirection(degrees) {
   throw new Error("could not determine direction");
 }
 
-async function fetchTemperatureGraph(latitude, longitude, hours) {
-  // Check cache first
-  const cachedData = weatherCache.getTemperature(latitude, longitude);
-  let data;
+const METRIC_LABELS = [
+  { metric: "temp", label: "Temperature", unit: "°F" },
+  { metric: "cloud", label: "Clouds", unit: "%" },
+  { metric: "precip", label: "Rain", unit: "%" },
+  { metric: "wind", label: "Wind", unit: " mph" },
+];
 
+// Describes the highlight settings, e.g.
+// "Highlights: Temperature 70 to 90°F · Wind 17 mph or more"
+function describeRanges(highlightRanges = {}) {
+  const parts = METRIC_LABELS.filter(
+    ({ metric }) => highlightRanges[metric],
+  ).map(({ metric, label, unit }) => {
+    const { min = null, max = null } = highlightRanges[metric];
+    if (min !== null && max !== null) return `${label} ${min} to ${max}${unit}`;
+    if (min !== null) return `${label} ${min}${unit} or more`;
+    if (max !== null) return `${label} ${max}${unit} or less`;
+    return `${label} any value`;
+  });
+  return `Highlights: ${parts.join(" · ") || "none"}`;
+}
+
+// Graphs on the page, set by createWeatherGraphs
+let weatherGraphs = [];
+// Goes up with each live redraw, so a slow, outdated response can be ignored
+let latestLiveDraw = 0;
+
+/*
+  Builds one graph per item inside #weather-graphs, with its title and highlight
+  settings above it. Called from the HTML:
+
+    createWeatherGraphs([
+      {
+        title: "Cycling",
+        data: "live", // or an object with the same fields as sampleData
+        highlightRanges: { temp: { min: 70, max: 90 }, wind: { min: 17 } },
+      },
+    ]);
+
+  highlightRanges can include temp (°F, daytime hours only), cloud (%),
+  precip (% probability) and wind (mph). Metrics left out are not highlighted.
+
+  Graphs with their own data are drawn right away. Live graphs are drawn by
+  drawLiveGraphs, which runs when the page loads, when the location changes and
+  every hour.
+*/
+function createWeatherGraphs(graphs) {
+  const container = document.querySelector("#weather-graphs");
+  container.replaceChildren();
+  latestLiveDraw++; // ignore responses meant for the previous graphs
+
+  weatherGraphs = graphs.map((graph, i) => {
+    const title = document.createElement("h2");
+    title.textContent = graph.title;
+
+    const div = document.createElement("div");
+    div.id = `weather-graph-${i + 1}`;
+    div.className = "weather-graph";
+
+    const settings = document.createElement("p");
+    settings.className = "highlight-settings";
+    settings.textContent = describeRanges(graph.highlightRanges);
+
+    container.append(title, settings, div);
+    return { ...graph, divId: `#${div.id}` };
+  });
+
+  weatherGraphs
+    .filter((graph) => graph.data !== "live")
+    .forEach((graph) => drawGraph(graph, graph.data));
+}
+
+function showGraphMessage(graph, message) {
+  document.querySelector(graph.divId).textContent = message;
+}
+
+// Draws one graph. An error in one graph doesn't affect the others.
+function drawGraph(graph, data) {
+  try {
+    // Clear any earlier message
+    document.querySelector(graph.divId).replaceChildren();
+    drawTemperatureGraph({
+      divId: graph.divId,
+      ...data,
+      highlightRanges: graph.highlightRanges,
+    });
+  } catch (error) {
+    console.error(`Error drawing graph "${graph.title}":`, error);
+    showGraphMessage(graph, "Error loading graph");
+  }
+}
+
+// Gets the weather once and draws every live graph with it
+async function drawLiveGraphs(latitude, longitude) {
+  const liveGraphs = weatherGraphs.filter((graph) => graph.data === "live");
+  if (liveGraphs.length === 0) return;
+
+  const thisDraw = ++latestLiveDraw;
+  let data;
+  try {
+    const forecast = await fetchWeather(latitude, longitude);
+    data = selectUpcomingHours(forecast, LIVE_GRAPH_HOURS);
+  } catch (error) {
+    if (thisDraw !== latestLiveDraw) return;
+    console.error("Error loading live weather:", error);
+    liveGraphs.forEach((graph) =>
+      showGraphMessage(graph, "Error loading graph"),
+    );
+    return;
+  }
+
+  if (thisDraw !== latestLiveDraw) return;
+  liveGraphs.forEach((graph) => {
+    if (data) drawGraph(graph, data);
+    else showGraphMessage(graph, "Graph data not available");
+  });
+}
+
+// Returns the Open-Meteo forecast, from the cache when possible
+async function fetchWeather(latitude, longitude) {
+  const cachedData = weatherCache.getTemperature(latitude, longitude);
   if (cachedData) {
     console.log("Using cached temperature data");
-    data = cachedData;
-  } else {
-    console.log("Fetching fresh temperature data");
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&hourly=temperature_2m,cloud_cover,precipitation_probability,wind_speed_10m&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=America/Chicago`;
-
-    try {
-      incrementApiCounter();
-      const response = await fetch(url);
-      data = await response.json();
-
-      // Store in cache
-      weatherCache.setTemperature(data, latitude, longitude);
-    } catch (error) {
-      console.error("Error fetching temperature graph:", error);
-      document.querySelector("#weather-graph").textContent =
-        "Error loading graph";
-      return;
-    }
+    return cachedData;
   }
 
-  try {
-    // Get current time and find next hour in local timezone
-    const now = new Date();
-    const nextHour = new Date(now);
-    nextHour.setHours(nextHour.getHours() + 1, 0, 0, 0);
-    const nextHourTime = formatDateForAPI(nextHour);
+  console.log("Fetching fresh temperature data");
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&hourly=temperature_2m,cloud_cover,precipitation_probability,wind_speed_10m&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=America/Chicago`;
 
-    const startIndex = data.hourly.time.indexOf(nextHourTime);
-
-    if (startIndex !== -1 && startIndex + hours <= data.hourly.time.length) {
-      // Get hours of data starting from next hour
-      const times = data.hourly.time.slice(startIndex, startIndex + hours);
-      const temps = data.hourly.temperature_2m.slice(
-        startIndex,
-        startIndex + hours,
-      );
-      const cloudCover = data.hourly.cloud_cover.slice(
-        startIndex,
-        startIndex + hours,
-      );
-      const precipProb = data.hourly.precipitation_probability.slice(
-        startIndex,
-        startIndex + hours,
-      );
-      const windSpeed = data.hourly.wind_speed_10m.slice(
-        startIndex,
-        startIndex + hours,
-      );
-
-      // Create the graph. Example of the data passed in:
-      /*
-        {
-          "times": [
-            "2025-12-08T03:00"
-          ],
-          "temps": [
-            45.4
-          ],
-          "cloudCover": [
-            0
-          ],
-          "precipProb": [
-            0
-          ],
-          "windSpeed": [
-            13.1
-          ]
-        }
-      */
-      const showSampleData = true;
-      if (showSampleData) {
-        drawTemperatureGraph({
-          divId: "#weather-graph",
-          ...sampleData,
-          highlightRanges: HIGHLIGHT_RANGES_SAMPLE,
-        });
-      } else {
-        drawTemperatureGraph({
-          divId: "#weather-graph",
-          times,
-          temps,
-          cloudCover,
-          precipProb,
-          windSpeed,
-          highlightRanges: HIGHLIGHT_RANGES,
-        });
-      }
-    } else {
-      document.querySelector("#weather-graph").textContent =
-        "Graph data not available";
-    }
-  } catch (error) {
-    console.error("Error processing temperature graph:", error);
-    document.querySelector("#weather-graph").textContent =
-      "Error loading graph";
+  incrementApiCounter();
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`Weather service returned status ${response.status}`);
   }
+  const data = await response.json();
+  weatherCache.setTemperature(data, latitude, longitude);
+  return data;
+}
+
+// Picks the given number of hours starting from the next hour, in the format
+// drawTemperatureGraph expects. Returns null if the forecast doesn't cover them.
+function selectUpcomingHours({ hourly }, hours) {
+  const nextHour = new Date();
+  nextHour.setHours(nextHour.getHours() + 1, 0, 0, 0);
+
+  const start = hourly.time.indexOf(formatDateForAPI(nextHour));
+  const end = start + hours;
+  if (start === -1 || end > hourly.time.length) return null;
+
+  return {
+    times: hourly.time.slice(start, end),
+    temps: hourly.temperature_2m.slice(start, end),
+    cloudCover: hourly.cloud_cover.slice(start, end),
+    precipProb: hourly.precipitation_probability.slice(start, end),
+    windSpeed: hourly.wind_speed_10m.slice(start, end),
+  };
 }
 
 function drawTemperatureGraph({
@@ -373,7 +418,7 @@ function drawTemperatureGraph({
   cloudCover,
   precipProb,
   windSpeed,
-  highlightRanges,
+  highlightRanges = {},
 }) {
   const graphContainer = document.querySelector(divId);
 
@@ -650,7 +695,7 @@ window.addEventListener("DOMContentLoaded", () => {
     LOCATION.lon = parseFloat(savedLon);
   }
 
-  fetchTemperatureGraph(LOCATION.lat, LOCATION.lon, 96);
+  drawLiveGraphs(LOCATION.lat, LOCATION.lon);
 
   // Add event listener for location update
   const submitButton = document.getElementById("submit-location");
@@ -683,8 +728,8 @@ window.addEventListener("DOMContentLoaded", () => {
       // Clear cache to force fresh data
       weatherCache.clear();
 
-      // Refresh graph with current values
-      fetchTemperatureGraph(currentLat, currentLon, 96);
+      // Refresh live graphs with current values
+      drawLiveGraphs(currentLat, currentLon);
     },
     60 * 60 * 1000,
   );
