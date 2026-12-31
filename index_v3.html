@@ -103,13 +103,14 @@
   <div id="weather-graphs"></div>
   <script>
     // Add a visual by adding an item to this list.
-    // Hours are highlighted when min <= value <= max; null means no limit.
+    // Hours are highlighted when min <= value <= max. minTime and maxTime
+    // (24-hour "HHMM") also limit the time of day. Null or left out: no limit.
     createWeatherGraphs([
       {
         title: "Cycling (live weather)",
         data: "live",
         highlightRanges: {
-          temp: { min: 70, max: null }, // °F, daytime hours only
+          temp: { min: 70, max: null, minTime: "0800", maxTime: "1800" }, // °F
           cloud: { min: 80, max: null }, // %
           precip: { min: 40, max: null }, // % probability
           wind: { min: 17, max: null }, // mph
@@ -119,7 +120,7 @@
         title: "Sample data",
         data: sampleData,
         highlightRanges: {
-          temp: { min: 70, max: 90 },
+          temp: { min: 70, max: 90, minTime: "0800", maxTime: "1800" },
           cloud: { min: 50, max: 80 },
           precip: { min: 30, max: 80 },
           wind: { min: 12, max: 18 },

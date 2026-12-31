@@ -7,13 +7,13 @@ const APP_URL = pathToFileURL(path.join(__dirname, "../index_v3.html")).href;
 // Written out here, not read from the app, so changing the app's defaults
 // doesn't change what these tests expect.
 const SAMPLE_RANGES = {
-  temp: { min: 70, max: 90 },
+  temp: { min: 70, max: 90, minTime: "0800", maxTime: "1800" },
   cloud: { min: 50, max: 80 },
   precip: { min: 30, max: 80 },
   wind: { min: 12, max: 18 },
 };
 const MIN_ONLY_RANGES = {
-  temp: { min: 70, max: null },
+  temp: { min: 70, max: null, minTime: "0800", maxTime: "1800" },
   cloud: { min: 80, max: null },
   precip: { min: 40, max: null },
   wind: { min: 17, max: null },

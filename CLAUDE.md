@@ -19,7 +19,8 @@ Current work is on **v3 only**: `index_v3.html` and `weatherapp_v3.js`. Leave v1
 - `drawLiveGraphs(lat, lon)` fetches the weather once and draws every live graph. It runs on page load, on location change and hourly, and ignores responses made outdated by a newer request.
 - `drawTemperatureGraph({ divId, times, temps, cloudCover, precipProb, windSpeed, highlightRanges })` draws one graph into one div.
 - Ranges are `{ min, max }`, inclusive; `null` or omitted means no limit on that side. A metric left out of `highlightRanges` is not highlighted.
-- Each hour gets one highlight, in priority order: rain, wind, cloud, temperature. Temperature only highlights from 8:00 to 18:00.
+- Each range can also have `minTime` and `maxTime`, 24-hour `"HHMM"` strings, inclusive. There is no default time limit. A `minTime` later than `maxTime` runs overnight; an invalid time throws, so that graph shows an error.
+- Each hour gets one highlight, in priority order: rain, wind, cloud, temperature.
 
 ## Tests
 
@@ -35,12 +36,12 @@ Done:
 2. Sample data with its own ranges, behind a `showSampleData` flag (since replaced by step 4)
 3. Playwright tests for `drawTemperatureGraph`
 4. Multiple visuals, configured in `index_v3.html`
+5. Optional `minTime`/`maxTime` for each highlight
 
 Next (wait for the user to ask):
 - Check whether the user's use cases (`temp/weathergo_use_cases.md`, not in git) are supported by separate visuals. Known gaps:
   - Wind gusts, humidity and severe weather alerts are not requested
   - Each metric has one range, so "highlight outside 50-90°F" isn't possible
-  - Temperature highlights only show from 8:00 to 18:00
   - Only one highlight shows per hour, hiding overlapping problems
 
 Later:

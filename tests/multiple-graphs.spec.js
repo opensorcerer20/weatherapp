@@ -207,8 +207,8 @@ test("each graph lists its highlight settings below its title", async ({
   await page.goto(APP_URL);
   const settings = page.locator("#weather-graphs h2 + .highlight-settings");
   await expect(settings).toHaveText([
-    "Highlights: Temperature 70°F or more · Clouds 80% or more · Rain 40% or more · Wind 17 mph or more",
-    "Highlights: Temperature 70 to 90°F · Clouds 50 to 80% · Rain 30 to 80% · Wind 12 to 18 mph",
+    "Highlights: Temperature 70°F or more (8am to 6pm) · Clouds 80% or more · Rain 40% or more · Wind 17 mph or more",
+    "Highlights: Temperature 70 to 90°F (8am to 6pm) · Clouds 50 to 80% · Rain 30 to 80% · Wind 12 to 18 mph",
   ]);
 
   await createGraphs(page, [
@@ -217,12 +217,23 @@ test("each graph lists its highlight settings below its title", async ({
       precip: { min: 0, max: 10 },
     }),
     sample("No limits", { wind: { min: null, max: null } }),
+    sample("Times", {
+      temp: { min: 70, minTime: "0830" },
+      cloud: { max: 20, maxTime: "1200" },
+      wind: { minTime: "2000", maxTime: "0000" },
+    }),
+    sample("One time set, the other null", {
+      temp: { min: 70, minTime: "0830", maxTime: null },
+      cloud: { max: 20, minTime: null, maxTime: "1200" },
+    }),
     sample("Nothing highlighted", {}),
     { title: "No ranges", data: sampleData },
   ]);
   await expect(settings).toHaveText([
     "Highlights: Temperature 32°F or less · Rain 0 to 10%",
     "Highlights: Wind any value",
+    "Highlights: Temperature 70°F or more (from 8:30am) · Clouds 20% or less (until 12pm) · Wind any value (8pm to 12am)",
+    "Highlights: Temperature 70°F or more (from 8:30am) · Clouds 20% or less (until 12pm)",
     "Highlights: none",
     "Highlights: none",
   ]);

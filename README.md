@@ -39,6 +39,8 @@ And here is one using current data:
 - **Automated graph tests**: Added Playwright tests, run with `npm test`, that check the graph's highlights and appearance for different inputs, while the app itself still needs no install.
 - **Multiple visuals**: `index_v3.html` now lists the visuals to show, each with its own title, data (live or supplied) and highlight ranges, replacing the `showSampleData` flag and bringing back live weather.
 - **Highlight settings shown**: Each visual now lists its min/max highlight settings below its title.
+- **Time limits**: Each highlight can now have its own `minTime` and `maxTime` in 24-hour format (such as "0800" and "1800"), replacing the built-in 8am to 6pm limit on temperature.
+- **More time limit tests**: Added tests for setting only one of `minTime` and `maxTime` while the other is `null`.
 
 ## potential v4
 

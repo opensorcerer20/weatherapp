@@ -144,28 +144,78 @@ test("when several conditions match, rain wins, then wind, cloud, temp", async (
   ]);
 });
 
-test("temperature only highlights from 8:00 to 18:00", async ({ page }) => {
-  const hours = [0, 7, 8, 18, 19].map((hour) => ({ hour, temp: 75 }));
-  expect(await highlightsFor(page, hours, SAMPLE_RANGES)).toEqual([
-    null,
-    null,
-    "temp",
-    "temp",
-    null,
-  ]);
-});
+test.describe("time limits", () => {
+  const hoursOfDay = [0, 7, 8, 12, 18, 19, 22];
 
-test("rain, wind and cloud highlight at night too", async ({ page }) => {
-  const hours = [
-    { hour: 2, precip: 50 },
-    { hour: 2, wind: 15 },
-    { hour: 2, cloud: 60 },
-  ];
-  expect(await highlightsFor(page, hours, SAMPLE_RANGES)).toEqual([
-    "rain",
-    "wind",
-    "cloud",
-  ]);
+  for (const { metric, name } of [
+    { metric: "temp", name: "temp" },
+    { metric: "cloud", name: "cloud" },
+    { metric: "precip", name: "rain" },
+    { metric: "wind", name: "wind" },
+  ]) {
+    test(`${metric}: only highlights within its time limits`, async ({
+      page,
+    }) => {
+      const hours = hoursOfDay.map((hour) => ({ hour, [metric]: 50 }));
+      const highlightedHours = async (times) => {
+        const ranges = { [metric]: { min: 40, max: 60, ...times } };
+        const result = await highlightsFor(page, hours, ranges);
+        return hoursOfDay.filter((_, i) => result[i] === name);
+      };
+
+      // Both limits are inclusive
+      expect(
+        await highlightedHours({ minTime: "0800", maxTime: "1800" }),
+      ).toEqual([8, 12, 18]);
+      expect(
+        await highlightedHours({ minTime: "0801", maxTime: "1759" }),
+      ).toEqual([12]);
+      expect(await highlightedHours({ minTime: "0800" })).toEqual([
+        8, 12, 18, 19, 22,
+      ]);
+      expect(await highlightedHours({ maxTime: "1800" })).toEqual([
+        0, 7, 8, 12, 18,
+      ]);
+      // null works the same as leaving a limit out
+      expect(
+        await highlightedHours({ minTime: "0800", maxTime: null }),
+      ).toEqual([8, 12, 18, 19, 22]);
+      expect(
+        await highlightedHours({ minTime: null, maxTime: "1800" }),
+      ).toEqual([0, 7, 8, 12, 18]);
+      // Overnight
+      expect(
+        await highlightedHours({ minTime: "1900", maxTime: "0700" }),
+      ).toEqual([0, 7, 19, 22]);
+      // There is no default time limit
+      expect(await highlightedHours({})).toEqual(hoursOfDay);
+      expect(await highlightedHours({ minTime: null, maxTime: null })).toEqual(
+        hoursOfDay,
+      );
+    });
+  }
+
+  test("outside its hours, a condition lets the next one show", async ({
+    page,
+  }) => {
+    const hours = [7, 8].map((hour) => ({ hour, precip: 50, wind: 15 }));
+    const ranges = {
+      precip: { min: 40, minTime: "0800" },
+      wind: { min: 12 },
+    };
+    expect(await highlightsFor(page, hours, ranges)).toEqual(["wind", "rain"]);
+  });
+
+  for (const badTime of ["8am", "800", "2400", 800]) {
+    test(`rejects an invalid time: ${JSON.stringify(badTime)}`, async ({
+      page,
+    }) => {
+      const ranges = { temp: { min: 70, minTime: badTime } };
+      await expect(
+        draw(page, buildData([{ temp: 75 }]), ranges),
+      ).rejects.toThrow(`Invalid time "${badTime}"`);
+    });
+  }
 });
 
 test("redrawing replaces the previous graph", async ({ page }) => {

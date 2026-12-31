@@ -80,6 +80,24 @@ function isInRange(value, range) {
   return (min === null || value >= min) && (max === null || value <= max);
 }
 
+const TIME_FORMAT = /^([01]\d|2[0-3])[0-5]\d$/; // "0000" to "2359"
+
+// True when time is from minTime to maxTime, inclusive. All are 24-hour strings
+// such as "0800". A null or omitted limit means no limit on that side. When
+// minTime is later than maxTime the range runs overnight, e.g. "2000" to "0600".
+function isInTimeRange(time, range) {
+  const { minTime = null, maxTime = null } = range || {};
+  for (const limit of [minTime, maxTime]) {
+    if (limit !== null && !TIME_FORMAT.test(limit)) {
+      throw new Error(`Invalid time "${limit}": use 24-hour "HHMM"`);
+    }
+  }
+  const afterMin = minTime === null || time >= minTime;
+  const beforeMax = maxTime === null || time <= maxTime;
+  const isOvernight = minTime !== null && maxTime !== null && minTime > maxTime;
+  return isOvernight ? afterMin || beforeMax : afterMin && beforeMax;
+}
+
 // Utility function to format date for API
 function formatDateForAPI(date) {
   const year = date.getFullYear();
@@ -260,17 +278,38 @@ const METRIC_LABELS = [
   { metric: "wind", label: "Wind", unit: " mph" },
 ];
 
+// "0800" -> "8am", "1830" -> "6:30pm"
+function formatTime(time) {
+  if (!TIME_FORMAT.test(time)) return time;
+  const hour = Number(time.slice(0, 2));
+  const minutes = time.slice(2);
+  return `${hour % 12 || 12}${minutes === "00" ? "" : `:${minutes}`}${hour < 12 ? "am" : "pm"}`;
+}
+
+function describeValues({ min = null, max = null }, unit) {
+  if (min !== null && max !== null) return `${min} to ${max}${unit}`;
+  if (min !== null) return `${min}${unit} or more`;
+  if (max !== null) return `${max}${unit} or less`;
+  return "any value";
+}
+
+function describeTimes({ minTime = null, maxTime = null }) {
+  if (minTime !== null && maxTime !== null) {
+    return ` (${formatTime(minTime)} to ${formatTime(maxTime)})`;
+  }
+  if (minTime !== null) return ` (from ${formatTime(minTime)})`;
+  if (maxTime !== null) return ` (until ${formatTime(maxTime)})`;
+  return "";
+}
+
 // Describes the highlight settings, e.g.
-// "Highlights: Temperature 70 to 90°F · Wind 17 mph or more"
+// "Highlights: Temperature 70 to 90°F (8am to 6pm) · Wind 17 mph or more"
 function describeRanges(highlightRanges = {}) {
   const parts = METRIC_LABELS.filter(
     ({ metric }) => highlightRanges[metric],
   ).map(({ metric, label, unit }) => {
-    const { min = null, max = null } = highlightRanges[metric];
-    if (min !== null && max !== null) return `${label} ${min} to ${max}${unit}`;
-    if (min !== null) return `${label} ${min}${unit} or more`;
-    if (max !== null) return `${label} ${max}${unit} or less`;
-    return `${label} any value`;
+    const range = highlightRanges[metric];
+    return `${label} ${describeValues(range, unit)}${describeTimes(range)}`;
   });
   return `Highlights: ${parts.join(" · ") || "none"}`;
 }
@@ -288,12 +327,16 @@ let latestLiveDraw = 0;
       {
         title: "Cycling",
         data: "live", // or an object with the same fields as sampleData
-        highlightRanges: { temp: { min: 70, max: 90 }, wind: { min: 17 } },
+        highlightRanges: {
+          temp: { min: 70, max: 90, minTime: "0800", maxTime: "1800" },
+          wind: { min: 17 },
+        },
       },
     ]);
 
-  highlightRanges can include temp (°F, daytime hours only), cloud (%),
-  precip (% probability) and wind (mph). Metrics left out are not highlighted.
+  highlightRanges can include temp (°F), cloud (%), precip (% probability) and
+  wind (mph). Metrics left out are not highlighted. Each can have min, max,
+  minTime and maxTime; any left out means no limit. Times are 24-hour "HHMM".
 
   Graphs with their own data are drawn right away. Live graphs are drawn by
   drawLiveGraphs, which runs when the page loads, when the location changes and
@@ -476,6 +519,7 @@ function drawTemperatureGraph({
   }
 
   // Highlight rules in priority order: the first match wins for each hour
+  // metric property is kept for identification purposes
   const highlightConfig = [
     {
       metric: "precip",
@@ -506,15 +550,13 @@ function drawTemperatureGraph({
   temps.forEach((_, i) => {
     const x = padding + (graphWidth / (dataPoints - 1)) * i;
     const width = i < dataPoints - 1 ? graphWidth / (dataPoints - 1) : 0;
-    const time = new Date(times[i]);
-    const hour = time.getHours();
-    const isWithinHighlightWindow = hour >= 8 && hour <= 18; // 7:30am to 6:30pm
+    const time = times[i].slice(11, 16).replace(":", ""); // "0800"
 
     for (const cfg of highlightConfig) {
-      // Temperature only highlights during the daytime window; other metrics can show anytime
-      if (cfg.metric === "temp" && !isWithinHighlightWindow) continue;
-
-      if (isInRange(cfg.valueAt(i), cfg.range)) {
+      if (
+        isInTimeRange(time, cfg.range) &&
+        isInRange(cfg.valueAt(i), cfg.range)
+      ) {
         ctx.fillStyle = cfg.color + "33";
         ctx.fillRect(x - width / 2, padding, width, graphHeight);
         break; // only one highlight per column
