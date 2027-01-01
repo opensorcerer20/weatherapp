@@ -16,6 +16,7 @@ const CALM = Array(HOURS).fill(0);
 
 let requests; // URLs requested from the weather service
 let serviceMode; // "ok", "offline" or "error"
+let forecast; // when set, replaces these fields of the default forecast
 let holdDefault; // when set, default-location responses wait for this promise
 
 // Stands in for Open-Meteo: the sample data for the default location, and all
@@ -40,6 +41,9 @@ async function fakeWeatherService(route) {
         cloud_cover: isDefault ? sampleData.cloudCover : CALM,
         precipitation_probability: isDefault ? sampleData.precipProb : CALM,
         wind_speed_10m: isDefault ? sampleData.windSpeed : CALM,
+        wind_gusts_10m: isDefault ? sampleData.windSpeed : CALM,
+        relative_humidity_2m: CALM,
+        ...forecast,
       },
     },
   });
@@ -68,31 +72,117 @@ test.beforeEach(async ({ page }) => {
   requests = [];
   serviceMode = "ok";
   holdDefault = null;
+  forecast = {};
   // Half an hour before the first hour of the sample data
   await page.clock.setFixedTime(new Date("2025-12-08T02:30:00-06:00"));
   await page.route(/^https?:/, fakeWeatherService);
 });
 
-test("the page shows the live and sample graphs", async ({ page }) => {
+test("the page shows every graph", async ({ page }) => {
   await page.goto(APP_URL);
   await expect(page.locator("#weather-graphs h2")).toHaveText([
     "Cycling (live weather)",
+    "Roofing",
+    "Exterior painting",
+    "Landscaping",
     "Sample data",
   ]);
-  await expect(page.locator("#weather-graphs canvas")).toHaveCount(2);
+  await expect(page.locator("#weather-graphs canvas")).toHaveCount(5);
   expect(await highlightsOf(page, HOURS, "weather-graph-1")).toEqual(
     MIN_ONLY_RANGES_HIGHLIGHTS,
   );
-  expect(await highlightsOf(page, HOURS, "weather-graph-2")).toEqual(
+  expect(await highlightsOf(page, HOURS, "weather-graph-5")).toEqual(
     SAMPLE_RANGES_HIGHLIGHTS,
   );
+});
+
+test("each trade's graph highlights its own problem conditions", async ({
+  page,
+}) => {
+  // Mild weather, except for one condition in each of the first hours
+  const hours = [
+    { wind_gusts_10m: 24.9 },
+    { wind_gusts_10m: 25 },
+    { wind_speed_10m: 15 },
+    { precipitation_probability: 40 },
+    { precipitation_probability: 60 },
+    { relative_humidity_2m: 84 },
+    { relative_humidity_2m: 85 },
+    { temperature_2m: 90 },
+    { temperature_2m: 50 },
+    { temperature_2m: 32 },
+    { temperature_2m: 28 },
+  ];
+  const mild = {
+    temperature_2m: 65,
+    cloud_cover: 100,
+    precipitation_probability: 0,
+    wind_speed_10m: 5,
+    wind_gusts_10m: 10,
+    relative_humidity_2m: 50,
+  };
+  for (const [field, value] of Object.entries(mild)) {
+    forecast[field] = sampleData.times.map((_, i) => hours[i]?.[field] ?? value);
+  }
+  await page.goto(APP_URL);
+  await expect(page.locator("#weather-graphs canvas")).toHaveCount(5);
+  expect(requests).toHaveLength(1);
+
+  expect(await highlightsOf(page, HOURS, "weather-graph-2")).toEqual(
+    expandRuns(HOURS, [
+      ["gust", 1, 1],
+      ["rain", 3, 4],
+      ["temp", 9, 10],
+    ]),
+  );
+  expect(await highlightsOf(page, HOURS, "weather-graph-3")).toEqual(
+    expandRuns(HOURS, [
+      ["wind", 2, 2],
+      ["rain", 3, 4],
+      ["humidity", 6, 6],
+      ["temp", 7, 10],
+    ]),
+  );
+  expect(await highlightsOf(page, HOURS, "weather-graph-4")).toEqual(
+    expandRuns(HOURS, [
+      ["rain", 4, 4],
+      ["temp", 10, 10],
+    ]),
+  );
+});
+
+test("roofing and landscaping say that alerts are not included", async ({
+  page,
+}) => {
+  await page.goto(APP_URL);
+  const note = "Severe weather alerts not included";
+  await expect(page.locator(".graph-note")).toHaveText([note, note]);
+  for (const title of ["Roofing", "Landscaping"]) {
+    await expect(
+      page.locator(`h2:text-is("${title}") + .highlight-settings + .graph-note`),
+    ).toHaveCount(1);
+  }
+});
+
+test("weather saved by v1 or v2 is not reused", async ({ page }) => {
+  await page.addInitScript(() => {
+    const saved = {
+      timestamp: Date.now(),
+      location: { lat: 30.27, lon: -97.74 },
+      temperatureData: { hourly: { time: [] } },
+    };
+    localStorage.setItem("weatherCache", JSON.stringify(saved));
+  });
+  await page.goto(APP_URL);
+  await expect(page.locator("#weather-graphs canvas")).toHaveCount(5);
+  expect(requests).toHaveLength(1);
 });
 
 test("several live graphs share one request and keep their own ranges", async ({
   page,
 }) => {
   await page.goto(APP_URL);
-  await expect(page.locator("#weather-graphs canvas")).toHaveCount(2);
+  await expect(page.locator("#weather-graphs canvas")).toHaveCount(5);
   await page.evaluate(() => weatherCache.clear());
   requests = [];
 
@@ -115,7 +205,7 @@ test("several live graphs share one request and keep their own ranges", async ({
 
 test("graphs with their own data make no request", async ({ page }) => {
   await page.goto(APP_URL);
-  await expect(page.locator("#weather-graphs canvas")).toHaveCount(2);
+  await expect(page.locator("#weather-graphs canvas")).toHaveCount(5);
   await page.evaluate(() => weatherCache.clear());
   requests = [];
 
@@ -174,7 +264,7 @@ for (const mode of ["offline", "error"]) {
     await page.goto(APP_URL);
     const liveGraph = page.locator("#weather-graph-1");
     await expect(liveGraph).toHaveText("Error loading graph");
-    expect(await highlightsOf(page, HOURS, "weather-graph-2")).toEqual(
+    expect(await highlightsOf(page, HOURS, "weather-graph-5")).toEqual(
       SAMPLE_RANGES_HIGHLIGHTS,
     );
 
@@ -208,6 +298,9 @@ test("each graph lists its highlight settings below its title", async ({
   const settings = page.locator("#weather-graphs h2 + .highlight-settings");
   await expect(settings).toHaveText([
     "Highlights: Temperature 70°F or more (8am to 6pm) · Clouds 80% or more · Rain 40% or more · Wind 17 mph or more",
+    "Highlights: Temperature 32°F or less · Rain 40% or more · Wind gusts 25 mph or more",
+    "Highlights: Temperature 50°F or less, or 90°F or more · Rain 40% or more · Wind 15 mph or more · Humidity 85% or more",
+    "Highlights: Temperature 28°F or less · Rain 60% or more",
     "Highlights: Temperature 70 to 90°F (8am to 6pm) · Clouds 50 to 80% · Rain 30 to 80% · Wind 12 to 18 mph",
   ]);
 

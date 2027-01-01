@@ -26,6 +26,8 @@ function buildData(hours, { addBlankHour = true } = {}) {
     cloudCover: values("cloud"),
     precipProb: values("precip"),
     windSpeed: values("wind"),
+    windGusts: values("gust"),
+    humidity: values("humidity"),
   };
 }
 
@@ -78,6 +80,8 @@ test.describe("range limits", () => {
     { metric: "cloud", name: "cloud", min: 50, max: 80 },
     { metric: "precip", name: "rain", min: 30, max: 80 },
     { metric: "wind", name: "wind", min: 12, max: 18 },
+    { metric: "gust", name: "gust", min: 25, max: 35 },
+    { metric: "humidity", name: "humidity", min: 60, max: 85 },
   ]) {
     const at = (value) => ({ hour: 12, [metric]: value });
 
@@ -152,6 +156,8 @@ test.describe("time limits", () => {
     { metric: "cloud", name: "cloud" },
     { metric: "precip", name: "rain" },
     { metric: "wind", name: "wind" },
+    { metric: "gust", name: "gust" },
+    { metric: "humidity", name: "humidity" },
   ]) {
     test(`${metric}: only highlights within its time limits`, async ({
       page,
@@ -216,6 +222,85 @@ test.describe("time limits", () => {
       ).rejects.toThrow(`Invalid time "${badTime}"`);
     });
   }
+});
+
+test.describe("wind gusts and humidity", () => {
+  const ranges = { gust: { min: 25 }, humidity: { min: 85 } };
+  const data = {
+    ...sampleData,
+    windGusts: sampleData.windSpeed.map((wind) => wind * 1.5),
+    humidity: sampleData.temps.map((temp) => 135 - temp),
+  };
+
+  test("match the reference image", async ({ page }) => {
+    await draw(page, data, ranges);
+    await expect(page.locator("#test-graph canvas")).toHaveScreenshot(
+      "gusts-and-humidity.png",
+    );
+  });
+
+  test("are not shown on graphs that don't highlight them", async ({
+    page,
+  }) => {
+    await draw(page, data, SAMPLE_RANGES);
+    await expect(page.locator("#test-graph canvas")).toHaveScreenshot(
+      "min-and-max.png",
+    );
+  });
+
+  test("gusts rank between rain and wind, humidity between cloud and temp", async ({
+    page,
+  }) => {
+    const all = { precip: 50, gust: 30, wind: 15, cloud: 60, humidity: 90 };
+    const hours = [
+      { ...all, temp: 75 },
+      { ...all, temp: 75, precip: 0 },
+      { ...all, temp: 75, precip: 0, gust: 0 },
+      { ...all, temp: 75, precip: 0, gust: 0, wind: 0 },
+      { ...all, temp: 75, precip: 0, gust: 0, wind: 0, cloud: 0 },
+      { temp: 75 },
+    ];
+    expect(
+      await highlightsFor(page, hours, { ...SAMPLE_RANGES, ...ranges }),
+    ).toEqual(["rain", "gust", "wind", "cloud", "humidity", "temp"]);
+  });
+
+  for (const [metric, field] of [
+    ["gust", "windGusts"],
+    ["humidity", "humidity"],
+  ]) {
+    test(`${metric}: fails instead of looking clear without data`, async ({
+      page,
+    }) => {
+      await expect(
+        draw(page, sampleData, { [metric]: { min: 25 } }),
+      ).rejects.toThrow(`Missing ${field} data`);
+    });
+  }
+});
+
+test("a list of ranges highlights values in any of them", async ({ page }) => {
+  const hours = [49.9, 50, 50.1, 70, 89.9, 90, 90.1].map((temp) => ({ temp }));
+  expect(
+    await highlightsFor(page, hours, { temp: [{ max: 50 }, { min: 90 }] }),
+  ).toEqual(["temp", "temp", null, null, null, "temp", "temp"]);
+  expect(await highlightsFor(page, hours, { temp: [] })).toEqual(
+    hours.map(() => null),
+  );
+});
+
+test("each range in a list has its own time limits", async ({ page }) => {
+  const hours = [7, 12].flatMap((hour) => [
+    { hour, temp: 40 },
+    { hour, temp: 95 },
+  ]);
+  const temp = [{ max: 50, maxTime: "0800" }, { min: 90, minTime: "0900" }];
+  expect(await highlightsFor(page, hours, { temp })).toEqual([
+    "temp",
+    null,
+    null,
+    "temp",
+  ]);
 });
 
 test("redrawing replaces the previous graph", async ({ page }) => {

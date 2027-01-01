@@ -67,6 +67,8 @@ const GRAPH_COLORS = {
   cloud: "#888888",
   precip: "#4da6ff",
   wind: "#ff6b6b",
+  gust: "#c77dff",
+  humidity: "#2ed9a3",
 };
 
 // Hours of live weather shown on each graph
@@ -98,6 +100,19 @@ function isInTimeRange(time, range) {
   return isOvernight ? afterMin || beforeMax : afterMin && beforeMax;
 }
 
+// Ranges can be one range or a list, e.g. [{ max: 50 }, { min: 90 }].
+// True when any of them includes the value at that time.
+function matchesRanges(value, time, ranges) {
+  return toRangeList(ranges).some(
+    (range) => isInTimeRange(time, range) && isInRange(value, range),
+  );
+}
+
+function toRangeList(ranges) {
+  if (!ranges) return [];
+  return Array.isArray(ranges) ? ranges : [ranges];
+}
+
 // Utility function to format date for API
 function formatDateForAPI(date) {
   const year = date.getFullYear();
@@ -126,10 +141,12 @@ function updateLocation(lat, lon) {
 }
 
 // Cache for weather data with 15-minute expiration using localStorage
+// v1 and v2 use "weatherCache", which doesn't have all the data v3 needs
+const WEATHER_CACHE_KEY = "weatherCacheV3";
 const weatherCache = {
   _loadFromStorage() {
     try {
-      const cached = localStorage.getItem("weatherCache");
+      const cached = localStorage.getItem(WEATHER_CACHE_KEY);
       if (cached) {
         return JSON.parse(cached);
       }
@@ -145,7 +162,7 @@ const weatherCache = {
   },
   _saveToStorage(data) {
     try {
-      localStorage.setItem("weatherCache", JSON.stringify(data));
+      localStorage.setItem(WEATHER_CACHE_KEY, JSON.stringify(data));
     } catch (e) {
       console.error("Error saving cache to localStorage:", e);
     }
@@ -276,6 +293,8 @@ const METRIC_LABELS = [
   { metric: "cloud", label: "Clouds", unit: "%" },
   { metric: "precip", label: "Rain", unit: "%" },
   { metric: "wind", label: "Wind", unit: " mph" },
+  { metric: "gust", label: "Wind gusts", unit: " mph" },
+  { metric: "humidity", label: "Humidity", unit: "%" },
 ];
 
 // "0800" -> "8am", "1830" -> "6:30pm"
@@ -306,10 +325,12 @@ function describeTimes({ minTime = null, maxTime = null }) {
 // "Highlights: Temperature 70 to 90°F (8am to 6pm) · Wind 17 mph or more"
 function describeRanges(highlightRanges = {}) {
   const parts = METRIC_LABELS.filter(
-    ({ metric }) => highlightRanges[metric],
+    ({ metric }) => toRangeList(highlightRanges[metric]).length > 0,
   ).map(({ metric, label, unit }) => {
-    const range = highlightRanges[metric];
-    return `${label} ${describeValues(range, unit)}${describeTimes(range)}`;
+    const ranges = toRangeList(highlightRanges[metric]).map(
+      (range) => describeValues(range, unit) + describeTimes(range),
+    );
+    return `${label} ${ranges.join(", or ")}`;
   });
   return `Highlights: ${parts.join(" · ") || "none"}`;
 }
@@ -334,9 +355,15 @@ let latestLiveDraw = 0;
       },
     ]);
 
-  highlightRanges can include temp (°F), cloud (%), precip (% probability) and
-  wind (mph). Metrics left out are not highlighted. Each can have min, max,
-  minTime and maxTime; any left out means no limit. Times are 24-hour "HHMM".
+  highlightRanges can include temp (°F), cloud (%), precip (% probability),
+  wind (mph), gust (mph) and humidity (%). Metrics left out are not highlighted.
+  Each can have min, max, minTime and maxTime; any left out means no limit.
+  Times are 24-hour "HHMM". A metric can also have a list of ranges, such as
+  temp: [{ max: 50 }, { min: 90 }] to highlight outside 50 to 90.
+
+  Gust and humidity lines are only shown on graphs that highlight them.
+
+  An optional note is shown below the highlight settings.
 
   Graphs with their own data are drawn right away. Live graphs are drawn by
   drawLiveGraphs, which runs when the page loads, when the location changes and
@@ -359,7 +386,14 @@ function createWeatherGraphs(graphs) {
     settings.className = "highlight-settings";
     settings.textContent = describeRanges(graph.highlightRanges);
 
-    container.append(title, settings, div);
+    container.append(title, settings);
+    if (graph.note) {
+      const note = document.createElement("p");
+      note.className = "graph-note";
+      note.textContent = graph.note;
+      container.append(note);
+    }
+    container.append(div);
     return { ...graph, divId: `#${div.id}` };
   });
 
@@ -423,7 +457,7 @@ async function fetchWeather(latitude, longitude) {
   }
 
   console.log("Fetching fresh temperature data");
-  const url = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&hourly=temperature_2m,cloud_cover,precipitation_probability,wind_speed_10m&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=America/Chicago`;
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&hourly=temperature_2m,cloud_cover,precipitation_probability,wind_speed_10m,wind_gusts_10m,relative_humidity_2m&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=America/Chicago`;
 
   incrementApiCounter();
   const response = await fetch(url);
@@ -451,6 +485,8 @@ function selectUpcomingHours({ hourly }, hours) {
     cloudCover: hourly.cloud_cover.slice(start, end),
     precipProb: hourly.precipitation_probability.slice(start, end),
     windSpeed: hourly.wind_speed_10m.slice(start, end),
+    windGusts: hourly.wind_gusts_10m.slice(start, end),
+    humidity: hourly.relative_humidity_2m.slice(start, end),
   };
 }
 
@@ -461,8 +497,18 @@ function drawTemperatureGraph({
   cloudCover,
   precipProb,
   windSpeed,
+  windGusts,
+  humidity,
   highlightRanges = {},
 }) {
+  const showGusts = toRangeList(highlightRanges.gust).length > 0;
+  const showHumidity = toRangeList(highlightRanges.humidity).length > 0;
+  // Without this, missing data would look like good conditions
+  if (showGusts && !windGusts) throw new Error("Missing windGusts data");
+  if (showHumidity && !humidity) throw new Error("Missing humidity data");
+  // Top of the graph for wind speed and gusts, in mph
+  const windScaleMax = showGusts ? 40 : 20;
+
   const graphContainer = document.querySelector(divId);
 
   // Remove the previous canvas before redrawing
@@ -528,6 +574,12 @@ function drawTemperatureGraph({
       color: GRAPH_COLORS.precip,
     },
     {
+      metric: "gust",
+      valueAt: (i) => windGusts?.[i],
+      range: highlightRanges.gust,
+      color: GRAPH_COLORS.gust,
+    },
+    {
       metric: "wind",
       valueAt: (i) => windSpeed[i],
       range: highlightRanges.wind,
@@ -538,6 +590,12 @@ function drawTemperatureGraph({
       valueAt: (i) => cloudCover[i],
       range: highlightRanges.cloud,
       color: GRAPH_COLORS.cloud,
+    },
+    {
+      metric: "humidity",
+      valueAt: (i) => humidity?.[i],
+      range: highlightRanges.humidity,
+      color: GRAPH_COLORS.humidity,
     },
     {
       metric: "temp",
@@ -553,10 +611,7 @@ function drawTemperatureGraph({
     const time = times[i].slice(11, 16).replace(":", ""); // "0800"
 
     for (const cfg of highlightConfig) {
-      if (
-        isInTimeRange(time, cfg.range) &&
-        isInRange(cfg.valueAt(i), cfg.range)
-      ) {
+      if (matchesRanges(cfg.valueAt(i), time, cfg.range)) {
         ctx.fillStyle = cfg.color + "33";
         ctx.fillRect(x - width / 2, padding, width, graphHeight);
         break; // only one highlight per column
@@ -598,6 +653,11 @@ function drawTemperatureGraph({
     ctx.stroke();
   }
 
+  const windScale = (wind) =>
+    padding +
+    graphHeight -
+    (Math.min(wind, windScaleMax) / windScaleMax) * graphHeight;
+
   // Config-driven line drawing
   const lineConfigs = [
     {
@@ -619,10 +679,23 @@ function drawTemperatureGraph({
     {
       data: windSpeed,
       color: GRAPH_COLORS.wind,
-      scale: (wind) =>
-        padding + graphHeight - (Math.min(wind, 20) / 20) * graphHeight,
+      scale: windScale,
     },
   ];
+  if (showGusts) {
+    lineConfigs.push({
+      data: windGusts,
+      color: GRAPH_COLORS.gust,
+      scale: windScale,
+    });
+  }
+  if (showHumidity) {
+    lineConfigs.push({
+      data: humidity,
+      color: GRAPH_COLORS.humidity,
+      scale: (percent) => padding + graphHeight - (percent / 100) * graphHeight,
+    });
+  }
 
   lineConfigs.forEach((cfg) => {
     drawLine(cfg.data, cfg.color, cfg.scale);
@@ -644,33 +717,8 @@ function drawTemperatureGraph({
     });
   }
 
-  // Config-driven points drawing at 3-hour intervals
-  const pointConfigs = [
-    {
-      data: cloudCover,
-      color: GRAPH_COLORS.cloud,
-      scale: (cloud) => padding + graphHeight - (cloud / 100) * graphHeight,
-    },
-    {
-      data: precipProb,
-      color: GRAPH_COLORS.precip,
-      scale: (precip) => padding + graphHeight - (precip / 100) * graphHeight,
-    },
-    {
-      data: temps,
-      color: GRAPH_COLORS.temp,
-      scale: (temp) =>
-        padding + graphHeight - ((temp - minTemp) / tempRange) * graphHeight,
-    },
-    {
-      data: windSpeed,
-      color: GRAPH_COLORS.wind,
-      scale: (wind) =>
-        padding + graphHeight - (Math.min(wind, 20) / 20) * graphHeight,
-    },
-  ];
-
-  pointConfigs.forEach((cfg) => {
+  // Points at 3-hour intervals on the same lines
+  lineConfigs.forEach((cfg) => {
     drawPointsAtHours(cfg.data, cfg.color, cfg.scale);
   });
 
@@ -703,13 +751,25 @@ function drawTemperatureGraph({
 
   // Draw legend
   const legendY = padding + graphHeight + 35;
-  const legendSpacing = 150;
   const legendItems = [
     { color: GRAPH_COLORS.temp, label: "Temperature" },
     { color: GRAPH_COLORS.cloud, label: "Cloud Cover" },
     { color: GRAPH_COLORS.precip, label: "Precipitation %" },
-    { color: GRAPH_COLORS.wind, label: "Wind Speed" },
+    {
+      color: GRAPH_COLORS.wind,
+      label: showGusts ? `Wind Speed (0-${windScaleMax} mph)` : "Wind Speed",
+    },
   ];
+  if (showGusts) {
+    legendItems.push({
+      color: GRAPH_COLORS.gust,
+      label: `Wind Gusts (0-${windScaleMax} mph)`,
+    });
+  }
+  if (showHumidity) {
+    legendItems.push({ color: GRAPH_COLORS.humidity, label: "Humidity" });
+  }
+  const legendSpacing = legendItems.length > 4 ? 180 : 150;
 
   ctx.font = "12px Arial";
   ctx.textAlign = "left";

@@ -39,15 +39,17 @@ async function draw(page, data, highlightRanges, id = "test-graph") {
 }
 
 // Reads the drawn pixels and returns one entry per hour:
-// "rain", "wind", "cloud", "temp" or null (no highlight).
+// "rain", "gust", "wind", "cloud", "humidity", "temp" or null (no highlight).
 async function highlightsOf(page, hourCount, id = "test-graph") {
   return page.evaluate(
     ({ hourCount, id }) => {
       // Each highlight color at 20% opacity over the #1e1e1e background
       const colors = {
         rain: [39, 57, 75],
+        gust: [64, 49, 75],
         wind: [75, 45, 45],
         cloud: [51, 51, 51],
+        humidity: [33, 67, 57],
         temp: [71, 70, 34],
         none: [30, 30, 30],
       };

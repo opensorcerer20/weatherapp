@@ -41,7 +41,12 @@ And here is one using current data:
 - **Highlight settings shown**: Each visual now lists its min/max highlight settings below its title.
 - **Time limits**: Each highlight can now have its own `minTime` and `maxTime` in 24-hour format (such as "0800" and "1800"), replacing the built-in 8am to 6pm limit on temperature.
 - **More time limit tests**: Added tests for setting only one of `minTime` and `maxTime` while the other is `null`.
+- **Visuals for trades**: Added live visuals for roofing, exterior painting and landscaping, with support for wind gusts, humidity and more than one range per metric.
 
 ## potential v4
 
 - Make it so house contractors can input weather conditions to know which days are favorable for the work they need to do, including: construction, painting, yard work
+
+## potential future versions
+
+- **Severe weather alerts**: Show severe weather alerts for roofers and landscapers, which needs a second data source such as the National Weather Service (US only).
