@@ -43,6 +43,9 @@ And here is one using current data:
 - **More time limit tests**: Added tests for setting only one of `minTime` and `maxTime` while the other is `null`.
 - **Visuals for trades**: Added live visuals for roofing, exterior painting and landscaping, with support for wind gusts, humidity and more than one range per metric.
 - **Highlight rules**: Each visual now takes a list of rules in priority order, each with its own range and color, and yellow marks ideal hours when no problem rule above it matches.
+- **Ideal and limit ranges**: Each rule now has an ideal range and an acceptable limit, and every hour is shown as ideal, marginal, blocked or unknown based on its worst condition.
+- **Rule tables**: Each visual's conditions are now listed in a small table below its title, one per row with the color on the left.
+- **Cycling temperature**: Removed the 70°F limit from cycling, so only 75 to 95°F is ideal and other temperatures show as marginal during the day.
 
 ## potential v4
 

@@ -71,17 +71,51 @@ const GRAPH_COLORS = {
   humidity: "#2ed9a3",
 };
 
+const IDEAL_COLOR = "#ebe834";
+const UNKNOWN_COLOR = "#bbbbbb";
+
 // Hours of live weather shown on each graph
 const LIVE_GRAPH_HOURS = 96;
 
-// Metrics a rule can use. field is the name of the metric's data.
+// Metrics a rule can use. field is the name of the metric's data, and color is
+// the default highlight for hours that are marginal or blocked because of it.
 const METRICS = {
-  temp: { label: "Temperature", unit: "°F", field: "temps" },
-  cloud: { label: "Clouds", unit: "%", field: "cloudCover" },
-  precip: { label: "Rain", unit: "%", field: "precipProb" },
-  wind: { label: "Wind", unit: " mph", field: "windSpeed" },
-  gust: { label: "Wind gusts", unit: " mph", field: "windGusts" },
-  humidity: { label: "Humidity", unit: "%", field: "humidity" },
+  temp: {
+    label: "Temperature",
+    unit: "°F",
+    field: "temps",
+    color: "#ff9f43", // not the line's yellow, which marks ideal hours
+  },
+  cloud: {
+    label: "Clouds",
+    unit: "%",
+    field: "cloudCover",
+    color: GRAPH_COLORS.cloud,
+  },
+  precip: {
+    label: "Rain",
+    unit: "%",
+    field: "precipProb",
+    color: GRAPH_COLORS.precip,
+  },
+  wind: {
+    label: "Wind",
+    unit: " mph",
+    field: "windSpeed",
+    color: GRAPH_COLORS.wind,
+  },
+  gust: {
+    label: "Wind gusts",
+    unit: " mph",
+    field: "windGusts",
+    color: GRAPH_COLORS.gust,
+  },
+  humidity: {
+    label: "Humidity",
+    unit: "%",
+    field: "humidity",
+    color: GRAPH_COLORS.humidity,
+  },
 };
 
 // True when min <= value <= max. A null or omitted min or max means no limit on
@@ -102,34 +136,63 @@ function isInTimeRange(time, { minTime = null, maxTime = null }) {
   return isOvernight ? afterMin || beforeMax : afterMin && beforeMax;
 }
 
-// Throws an error for a mistake in a rule, so it can't be silently ignored
-function checkRule({ metric, color, minTime = null, maxTime = null }, data) {
-  if (!Object.hasOwn(METRICS, metric)) {
-    throw new Error(`Unknown metric "${metric}"`);
-  }
-  if (!CSS.supports("color", color)) {
-    throw new Error(`Invalid color "${color}"`);
-  }
+function checkTimes({ minTime = null, maxTime = null }) {
   for (const limit of [minTime, maxTime]) {
     if (limit !== null && !TIME_FORMAT.test(limit)) {
       throw new Error(`Invalid time "${limit}": use 24-hour "HHMM"`);
     }
   }
+}
+
+const RULE_OPTIONS = ["metric", "ideal", "limit", "color"];
+
+// Throws an error for a mistake in a rule, so it can't be silently ignored
+function checkRule(rule, data) {
+  const { metric, ideal, limit } = rule;
+  if (!Object.hasOwn(METRICS, metric)) {
+    throw new Error(`Unknown metric "${metric}"`);
+  }
+  for (const option of Object.keys(rule)) {
+    if (!RULE_OPTIONS.includes(option)) {
+      throw new Error(`Unknown option "${option}" in the ${metric} rule`);
+    }
+  }
+  if (!ideal && !limit) {
+    throw new Error(`The ${metric} rule needs an ideal or limit range`);
+  }
+  if (!CSS.supports("color", ruleColor(rule))) {
+    throw new Error(`Invalid color "${rule.color}"`);
+  }
   const { field } = METRICS[metric];
   if (!data[field]) throw new Error(`Missing ${field} data`);
 }
 
-// Returns the first rule that matches hour i, or null. If a value is missing,
-// the hour gets no highlight: a later rule could wrongly make it look good.
-function findMatchingRule(rules, data, i) {
-  const time = data.times[i].slice(11, 16).replace(":", ""); // "0800"
-  for (const rule of rules) {
-    if (!isInTimeRange(time, rule)) continue;
-    const value = data[METRICS[rule.metric].field][i];
-    if (value == null) return null;
-    if (isInRange(value, rule)) return rule;
-  }
-  return null;
+function ruleColor({ metric, color }) {
+  return color ?? METRICS[metric]?.color;
+}
+
+// States from worst to best
+const STATES = ["blocked", "unknown", "marginal", "ideal"];
+
+// Without a limit, a value is never blocked. Without an ideal range, everything
+// within the limit is ideal.
+function evaluateRule({ ideal, limit }, value) {
+  if (value == null) return "unknown";
+  if (limit && !isInRange(value, limit)) return "blocked";
+  if (ideal && !isInRange(value, ideal)) return "marginal";
+  return "ideal";
+}
+
+// Checks every rule for hour i. The hour's state is its worst rule's state, and
+// causes are the rules in that state, in the order they were listed.
+// Returns null when there are no rules.
+function evaluateHour(rules, data, i) {
+  if (rules.length === 0) return null;
+  const results = rules.map((rule) =>
+    evaluateRule(rule, data[METRICS[rule.metric].field][i]),
+  );
+  const state = STATES.find((state) => results.includes(state));
+  return { state, causes: rules.filter((_, r) => results[r] === state) };
 }
 
 // Utility function to format date for API
@@ -322,38 +385,60 @@ function describeValues({ min = null, max = null }, unit) {
   return "any value";
 }
 
-function describeTimes({ minTime = null, maxTime = null }) {
-  if (minTime !== null && maxTime !== null) {
-    return ` (${formatTime(minTime)} to ${formatTime(maxTime)})`;
+function describeTimes({ minTime, maxTime }) {
+  if (minTime && maxTime) {
+    return `${formatTime(minTime)} to ${formatTime(maxTime)}`;
   }
-  if (minTime !== null) return ` (from ${formatTime(minTime)})`;
-  if (maxTime !== null) return ` (until ${formatTime(maxTime)})`;
-  return "";
+  if (minTime) return `from ${formatTime(minTime)}`;
+  if (maxTime) return `until ${formatTime(maxTime)}`;
+  return "any time";
 }
 
-// Describes a rule, e.g. "Ideal: Temperature 75 to 95°F (8am to 6pm)"
-function describeRule(rule) {
-  const { label, unit } = METRICS[rule.metric] || { label: rule.metric, unit: "" };
-  const prefix = rule.label ? `${rule.label}: ` : "";
-  return `${prefix}${label} ${describeValues(rule, unit)}${describeTimes(rule)}`;
-}
+// Builds the table of rules shown below a graph's title, one rule per row
+function createRuleTable({ rules = [], minTime, maxTime }) {
+  const table = document.createElement("table");
+  table.className = "highlight-settings";
+  if (rules.length === 0) {
+    table.createCaption().textContent = "No highlights";
+    return table;
+  }
 
-// Builds the list of rules shown below a graph's title, in priority order
-function createRuleList(rules) {
-  const list = document.createElement("ol");
-  list.className = "highlight-settings";
-  if (rules.length === 0) list.textContent = "No highlights";
+  const headings = table.createTHead().insertRow();
+  for (const text of ["", "Condition", "Ideal", "Limit"]) {
+    const heading = document.createElement(text ? "th" : "td");
+    heading.textContent = text;
+    headings.append(heading);
+  }
 
-  rules.forEach((rule) => {
+  const body = table.createTBody();
+  const addRow = (color, ...texts) => {
+    const row = body.insertRow();
     const swatch = document.createElement("span");
     swatch.className = "swatch";
-    swatch.style.color = rule.color;
-
-    const item = document.createElement("li");
-    item.append(swatch, describeRule(rule));
-    list.append(item);
+    swatch.style.color = color;
+    row.insertCell().append(swatch);
+    texts.forEach((text) => {
+      row.insertCell().textContent = text;
+    });
+    return row;
+  };
+  rules.forEach((rule) => {
+    const { metric, ideal, limit } = rule;
+    const { label, unit } = METRICS[metric] || { label: metric, unit: "" };
+    addRow(
+      ruleColor(rule),
+      label,
+      ideal ? describeValues(ideal, unit) : "–",
+      limit ? describeValues(limit, unit) : "–",
+    );
   });
-  return list;
+  const allIdeal = addRow(
+    IDEAL_COLOR,
+    "All ideal",
+    describeTimes({ minTime, maxTime }),
+  );
+  allIdeal.lastElementChild.colSpan = 2;
+  return table;
 }
 
 // Graphs on the page, set by createWeatherGraphs
@@ -369,25 +454,38 @@ let latestLiveDraw = 0;
       {
         title: "Cycling",
         data: "live", // or an object with the same fields as sampleData
+        minTime: "0800",
+        maxTime: "1800",
         rules: [
-          { metric: "precip", min: 40, color: "#4da6ff" },
-          { metric: "temp", min: 75, max: 95, color: "yellow", label: "Ideal",
-            minTime: "0800", maxTime: "1800" },
+          { metric: "precip", limit: { max: 40 } },
+          { metric: "temp", ideal: { min: 75, max: 95 }, limit: { min: 70 } },
         ],
       },
     ]);
 
-  Rules are in priority order: the first one that matches an hour sets its
-  color. A "good conditions" rule should come last, so it only shows when no
-  problem rule matches.
+  Every rule is checked for every hour, and the worst state wins:
 
-  metric    temp (°F), cloud (%), precip (% probability), wind (mph),
+    blocked   a value is outside its limit: solid, in the rule's color
+    unknown   a value is missing: gray hatching
+    marginal  a value is within its limit but not ideal: striped, in the rule's
+              color
+    ideal     every value is in its ideal range: yellow
+
+  When several rules cause the state, the first one listed sets the color.
+
+  Ideal and marginal hours are only shown from minTime to maxTime (24-hour
+  "HHMM", both optional). Blocked and unknown hours are shown at any time.
+
+  Rule options:
+    metric  temp (°F), cloud (%), precip (% probability), wind (mph),
             gust (mph) or humidity (%). Can be used in more than one rule.
-  color     any CSS color
-  min, max  optional, inclusive
-  minTime,  optional, inclusive, 24-hour "HHMM"
-  maxTime
-  label     optional, shown before the rule's description
+    ideal   { min, max }, the best values. Without it, everything within the
+            limit is ideal.
+    limit   { min, max }, the acceptable values. Without it, the rule never
+            blocks an hour.
+    color   optional, any CSS color
+
+  A rule needs ideal, limit or both. min and max are inclusive and optional.
 
   Gust and humidity lines are only shown on graphs with rules for them.
 
@@ -410,7 +508,7 @@ function createWeatherGraphs(graphs) {
     div.id = `weather-graph-${i + 1}`;
     div.className = "weather-graph";
 
-    container.append(title, createRuleList(graph.rules || []));
+    container.append(title, createRuleTable(graph));
     if (graph.note) {
       const note = document.createElement("p");
       note.className = "graph-note";
@@ -439,6 +537,8 @@ function drawGraph(graph, data) {
       divId: graph.divId,
       ...data,
       rules: graph.rules,
+      minTime: graph.minTime,
+      maxTime: graph.maxTime,
     });
   } catch (error) {
     console.error(`Error drawing graph "${graph.title}":`, error);
@@ -514,6 +614,37 @@ function selectUpcomingHours({ hourly }, hours) {
   };
 }
 
+// Makes a repeating 8x8 pixel fill. isFilled(x, y) says which pixels to color.
+function createPattern(ctx, color, isFilled) {
+  const size = 8;
+  const tile = document.createElement("canvas");
+  tile.width = size;
+  tile.height = size;
+  const tileCtx = tile.getContext("2d");
+  tileCtx.fillStyle = color;
+  for (let x = 0; x < size; x++) {
+    for (let y = 0; y < size; y++) {
+      if (isFilled(x, y)) tileCtx.fillRect(x, y, 1, 1);
+    }
+  }
+  return ctx.createPattern(tile, "repeat");
+}
+
+// Returns the fill for an evaluated hour
+function stateFill(ctx, { state, causes }) {
+  if (state === "ideal") return IDEAL_COLOR;
+  if (state === "unknown") {
+    return createPattern(
+      ctx,
+      UNKNOWN_COLOR,
+      (x, y) => (x + y) % 8 < 2 || (x - y + 8) % 8 < 2,
+    );
+  }
+  const color = ruleColor(causes[0]);
+  if (state === "blocked") return color;
+  return createPattern(ctx, color, (x, y) => (x + y) % 8 < 4);
+}
+
 function drawTemperatureGraph({
   divId,
   times,
@@ -524,6 +655,8 @@ function drawTemperatureGraph({
   windGusts,
   humidity,
   rules = [],
+  minTime,
+  maxTime,
 }) {
   const data = {
     times,
@@ -534,6 +667,7 @@ function drawTemperatureGraph({
     windGusts,
     humidity,
   };
+  checkTimes({ minTime, maxTime });
   rules.forEach((rule) => checkRule(rule, data));
 
   const showGusts = rules.some((rule) => rule.metric === "gust");
@@ -596,14 +730,18 @@ function drawTemperatureGraph({
     ctx.fillText(Math.round(percent) + "%", canvas.width - padding + 5, y + 4);
   }
 
-  // Shade each hour with the color of the first rule it matches
+  // Shade each hour by its state
   ctx.globalAlpha = 0.2;
   temps.forEach((_, i) => {
-    const rule = findMatchingRule(rules, data, i);
-    if (!rule) return;
+    const result = evaluateHour(rules, data, i);
+    if (!result) return;
+    const time = times[i].slice(11, 16).replace(":", ""); // "0800"
+    const isGood = result.state === "ideal" || result.state === "marginal";
+    if (isGood && !isInTimeRange(time, { minTime, maxTime })) return;
+
     const x = padding + (graphWidth / (dataPoints - 1)) * i;
     const width = i < dataPoints - 1 ? graphWidth / (dataPoints - 1) : 0;
-    ctx.fillStyle = rule.color;
+    ctx.fillStyle = stateFill(ctx, result);
     ctx.fillRect(x - width / 2, padding, width, graphHeight);
   });
   ctx.globalAlpha = 1;

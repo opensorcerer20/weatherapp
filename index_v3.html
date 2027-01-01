@@ -21,6 +21,25 @@
       text-align: center;
     }
     .highlight-settings {
+      margin: 10px auto 0 auto;
+      border-collapse: collapse;
+      color: #bbbbbb;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 14px;
+      text-align: left;
+    }
+    .highlight-settings th,
+    .highlight-settings td {
+      padding: 3px 18px 3px 0;
+    }
+    .highlight-settings td:first-child {
+      padding-right: 4px;
+    }
+    .highlight-settings th {
+      border-bottom: 1px solid #444;
+      color: #eeeeee;
+    }
+    .state-key {
       display: flex;
       flex-wrap: wrap;
       justify-content: center;
@@ -49,6 +68,20 @@
       inset: 0;
       background-color: currentColor;
       opacity: 0.2;
+    }
+    .swatch.marginal::before {
+      background: repeating-linear-gradient(
+        135deg,
+        currentColor 0 3px,
+        transparent 3px 6px
+      );
+      opacity: 0.5;
+    }
+    .swatch.unknown::before {
+      background:
+        repeating-linear-gradient(45deg, currentColor 0 1px, transparent 1px 4px),
+        repeating-linear-gradient(135deg, currentColor 0 1px, transparent 1px 4px);
+      opacity: 0.6;
     }
     .graph-note {
       margin: 6px 20px 0 20px;
@@ -130,28 +163,35 @@
     <input type="text" id="longitude" value="-97.74" />
     <button id="submit-location">Update Location</button>
   </div>
+  <ul class="state-key">
+    <li><span class="swatch" style="color: #ebe834"></span>Ideal: every condition is ideal</li>
+    <li><span class="swatch marginal"></span>Marginal: within limits, but not ideal</li>
+    <li><span class="swatch"></span>Blocked: past a limit</li>
+    <li><span class="swatch unknown"></span>Unknown: missing data</li>
+  </ul>
   <div id="weather-graphs"></div>
   <script>
     // Add a visual by adding an item to this list.
-    // Rules are in priority order: the first one that matches an hour sets its
-    // color. Keep "Ideal" last so it only shows when no problem rule matches.
-    // All rule options are described above createWeatherGraphs in weatherapp_v3.js.
+    // ideal is the best range for a metric and limit is the acceptable range.
+    // Every rule is checked and the worst result decides an hour's shading.
+    // minTime and maxTime are the hours when ideal and marginal can show.
+    // All options are described above createWeatherGraphs in weatherapp_v3.js.
+    //
+    // The trades' limits come from the use case notes. Except for roofing gusts,
+    // their ideal ranges are starting points, about 10% inside each limit.
     createWeatherGraphs([
       {
         title: "Cycling (live weather)",
         data: "live",
+        minTime: "0800",
+        maxTime: "1800",
         rules: [
-          { metric: "precip", min: 40, color: "#4da6ff" },
-          { metric: "wind", min: 17, color: "#ff6b6b" },
-          { metric: "cloud", min: 80, color: "#888888" },
+          { metric: "precip", limit: { max: 40 } },
+          { metric: "wind", limit: { max: 17 } },
+          { metric: "cloud", limit: { max: 80 } },
           {
             metric: "temp",
-            min: 75,
-            max: 95,
-            minTime: "0800",
-            maxTime: "1800",
-            color: "#ebe834",
-            label: "Ideal",
+            ideal: { min: 75, max: 95 },
           },
         ],
       },
@@ -159,71 +199,66 @@
         title: "Roofing",
         data: "live",
         note: "Severe weather alerts not included",
+        minTime: "0800",
+        maxTime: "1800",
         rules: [
-          { metric: "precip", min: 40, color: "#4da6ff" },
-          { metric: "gust", min: 25, color: "#c77dff" },
-          { metric: "temp", max: 32, color: "white" },
+          { metric: "precip", ideal: { max: 36 }, limit: { max: 40 } },
+          { metric: "gust", ideal: { max: 15 }, limit: { max: 25 } },
           {
             metric: "temp",
-            min: 32,
-            minTime: "0800",
-            maxTime: "1800",
-            color: "#ebe834",
-            label: "Ideal",
+            ideal: { min: 35 },
+            limit: { min: 32 },
+            color: "white",
           },
         ],
       },
       {
         title: "Exterior painting",
         data: "live",
+        minTime: "0800",
+        maxTime: "1800",
         rules: [
-          { metric: "precip", min: 40, color: "#4da6ff" },
-          { metric: "wind", min: 15, color: "#ff6b6b" },
-          { metric: "humidity", min: 85, color: "#2ed9a3" },
-          { metric: "temp", max: 50, color: "white" },
-          { metric: "temp", min: 90, color: "#ff9f43" },
+          { metric: "precip", ideal: { max: 36 }, limit: { max: 40 } },
+          { metric: "wind", ideal: { max: 13 }, limit: { max: 15 } },
+          { metric: "humidity", ideal: { max: 76 }, limit: { max: 85 } },
           {
-            metric: "temp",
-            min: 50,
-            max: 90,
-            minTime: "0800",
-            maxTime: "1800",
-            color: "#ebe834",
-            label: "Ideal",
+            metric: "temp", // too cold
+            ideal: { min: 55 },
+            limit: { min: 50 },
+            color: "white",
           },
+          { metric: "temp", ideal: { max: 81 }, limit: { max: 90 } },
         ],
       },
       {
         title: "Landscaping",
         data: "live",
         note: "Severe weather alerts not included",
+        minTime: "0800",
+        maxTime: "1800",
         rules: [
-          { metric: "precip", min: 60, color: "#4da6ff" },
-          { metric: "temp", max: 28, color: "white" },
+          { metric: "precip", ideal: { max: 54 }, limit: { max: 60 } },
           {
             metric: "temp",
-            min: 28,
-            minTime: "0800",
-            maxTime: "1800",
-            color: "#ebe834",
-            label: "Ideal",
+            ideal: { min: 31 },
+            limit: { min: 28 },
+            color: "white",
           },
         ],
       },
       {
         title: "Sample data",
         data: sampleData,
+        minTime: "0800",
+        maxTime: "1800",
         rules: [
-          { metric: "precip", min: 30, max: 80, color: "#4da6ff" },
-          { metric: "wind", min: 12, max: 18, color: "#ff6b6b" },
-          { metric: "cloud", min: 50, max: 80, color: "#888888" },
+          { metric: "precip", ideal: { max: 30 }, limit: { max: 80 } },
+          { metric: "wind", ideal: { max: 12 }, limit: { max: 18 } },
+          { metric: "cloud", ideal: { max: 50 }, limit: { max: 80 } },
           {
             metric: "temp",
-            min: 70,
-            max: 90,
-            minTime: "0800",
-            maxTime: "1800",
-            color: "#ebe834",
+            ideal: { min: 70, max: 90 },
+            limit: { min: 50 },
           },
         ],
       },

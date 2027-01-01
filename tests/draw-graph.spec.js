@@ -1,17 +1,12 @@
 const { test, expect } = require("@playwright/test");
 const {
   APP_URL,
-  MIN_ONLY_HIGHLIGHTS,
-  MIN_ONLY_RULES,
-  NO_MATCH_RULES,
   SAMPLE_HIGHLIGHTS,
-  SAMPLE_RANGES,
-  SAMPLE_RULES,
+  SAMPLE_SETTINGS,
   draw,
   expandRuns,
   highlightsOf,
   sampleData,
-  toRules,
 } = require("./helpers");
 
 // Builds graph data from a few hours, e.g. [{ hour: 12, temp: 75 }].
@@ -33,11 +28,20 @@ function buildData(hours, { addBlankHour = true } = {}) {
   };
 }
 
-async function highlightsFor(page, hours, rules) {
+async function highlightsFor(page, hours, rules, times = {}) {
   const data = buildData(hours);
-  await draw(page, data, rules);
+  await draw(page, data, { rules, ...times });
   return (await highlightsOf(page, data.times.length)).slice(0, hours.length);
 }
+
+const METRICS = [
+  { metric: "temp", name: "temp" },
+  { metric: "cloud", name: "cloud" },
+  { metric: "precip", name: "rain" },
+  { metric: "wind", name: "wind" },
+  { metric: "gust", name: "gust" },
+  { metric: "humidity", name: "humidity" },
+];
 
 test.beforeEach(async ({ page }) => {
   // Never contact the weather service; tests draw their own graphs.
@@ -48,23 +52,17 @@ test.beforeEach(async ({ page }) => {
 // ---------- Tests ----------
 
 test.describe("sample data", () => {
-  test("highlights the expected hours with min and max", async ({ page }) => {
-    await draw(page, sampleData, SAMPLE_RULES);
+  test("highlights the expected hours", async ({ page }) => {
+    await draw(page, sampleData, SAMPLE_SETTINGS);
     expect(await highlightsOf(page, 96)).toEqual(SAMPLE_HIGHLIGHTS);
   });
 
-  test("highlights the expected hours with minimums only", async ({ page }) => {
-    await draw(page, sampleData, MIN_ONLY_RULES);
-    expect(await highlightsOf(page, 96)).toEqual(MIN_ONLY_HIGHLIGHTS);
-  });
-
-  for (const [name, rules] of [
-    ["min-and-max", SAMPLE_RULES],
-    ["minimums-only", MIN_ONLY_RULES],
-    ["no-highlights", NO_MATCH_RULES],
+  for (const [name, settings] of [
+    ["sample-states", SAMPLE_SETTINGS],
+    ["no-highlights", {}],
   ]) {
     test(`matches the reference image: ${name}`, async ({ page }) => {
-      await draw(page, sampleData, rules);
+      await draw(page, sampleData, settings);
       await expect(page.locator("#test-graph canvas")).toHaveScreenshot(
         `${name}.png`,
       );
@@ -72,279 +70,294 @@ test.describe("sample data", () => {
   }
 });
 
-test.describe("range limits", () => {
-  for (const { metric, name, min, max } of [
-    { metric: "temp", name: "temp", min: 70, max: 90 },
-    { metric: "cloud", name: "cloud", min: 50, max: 80 },
-    { metric: "precip", name: "rain", min: 30, max: 80 },
-    { metric: "wind", name: "wind", min: 12, max: 18 },
-    { metric: "gust", name: "gust", min: 25, max: 35 },
-    { metric: "humidity", name: "humidity", min: 60, max: 85 },
-  ]) {
+test.describe("states", () => {
+  for (const { metric, name } of METRICS) {
     const at = (value) => ({ hour: 12, [metric]: value });
 
-    test(`${metric}: includes min and max, excludes values outside`, async ({
+    test(`${metric}: ideal, marginal, blocked and unknown`, async ({
       page,
     }) => {
-      const hours = [min - 0.1, min, (min + max) / 2, max, max + 0.1].map(at);
-      const rules = toRules({ [metric]: { min, max } });
-      expect(await highlightsFor(page, hours, rules)).toEqual([
-        null,
+      const rules = [
+        { metric, ideal: { min: 40, max: 60 }, limit: { min: 30, max: 70 } },
+      ];
+      // Both ranges include their min and max
+      const values = [29.9, 30, 39.9, 40, 50, 60, 60.1, 70, 70.1, null];
+      expect(await highlightsFor(page, values.map(at), rules)).toEqual([
         name,
+        `${name}?`,
+        `${name}?`,
+        "ideal",
+        "ideal",
+        "ideal",
+        `${name}?`,
+        `${name}?`,
         name,
-        name,
-        null,
+        "unknown",
       ]);
-    });
-
-    test(`${metric}: null means no limit on that side`, async ({ page }) => {
-      const hours = [min - 0.1, min, max, max + 0.1].map(at);
-      const noMax = toRules({ [metric]: { min, max: null } });
-      const noMin = toRules({ [metric]: { min: null, max } });
-      expect(await highlightsFor(page, hours, noMax)).toEqual([
-        null,
-        name,
-        name,
-        name,
-      ]);
-      expect(await highlightsFor(page, hours, noMin)).toEqual([
-        name,
-        name,
-        name,
-        null,
-      ]);
-    });
-
-    test(`${metric}: missing values are not highlighted`, async ({ page }) => {
-      const rules = toRules({ [metric]: { min: null, max: null } });
-      expect(
-        await highlightsFor(page, [at(min), at(null), at(min)], rules),
-      ).toEqual([name, null, name]);
     });
   }
+
+  const at = (temp) => ({ hour: 12, temp });
+
+  test("without an ideal range, everything within the limit is ideal", async ({
+    page,
+  }) => {
+    const rules = [{ metric: "temp", limit: { min: 30, max: 70 } }];
+    expect(
+      await highlightsFor(page, [29.9, 30, 70, 70.1].map(at), rules),
+    ).toEqual(["temp", "ideal", "ideal", "temp"]);
+  });
+
+  test("without a limit, nothing is blocked", async ({ page }) => {
+    const rules = [{ metric: "temp", ideal: { min: 30, max: 70 } }];
+    expect(
+      await highlightsFor(page, [-50, 30, 70, 150].map(at), rules),
+    ).toEqual(["temp?", "ideal", "ideal", "temp?"]);
+  });
+
+  test("min and max can be left out or null", async ({ page }) => {
+    const hours = [20, 35, 50].map(at);
+    for (const extra of [{}, { max: null }]) {
+      const rules = [
+        {
+          metric: "temp",
+          ideal: { min: 40, ...extra },
+          limit: { min: 30, ...extra },
+        },
+      ];
+      expect(await highlightsFor(page, hours, rules)).toEqual([
+        "temp",
+        "temp?",
+        "ideal",
+      ]);
+    }
+    for (const extra of [{}, { min: null }]) {
+      const rules = [
+        {
+          metric: "temp",
+          ideal: { max: 30, ...extra },
+          limit: { max: 40, ...extra },
+        },
+      ];
+      expect(await highlightsFor(page, hours, rules)).toEqual([
+        "ideal",
+        "temp?",
+        "temp",
+      ]);
+    }
+  });
+
+  test("a missing value is unknown, even when undefined", async ({ page }) => {
+    const rules = [{ metric: "temp", ideal: { min: null, max: null } }];
+    expect(
+      await highlightsFor(page, [at(50), at(null), at(undefined)], rules),
+    ).toEqual(["ideal", "unknown", "unknown"]);
+  });
 });
 
-test.describe("rule order", () => {
-  const all = {
-    hour: 12,
-    precip: 50,
-    gust: 30,
-    wind: 15,
-    cloud: 60,
-    humidity: 90,
-    temp: 75,
-  };
-  const ranges = {
-    precip: { min: 40, max: 80 },
-    gust: { min: 25 },
-    wind: { min: 12 },
-    cloud: { min: 50 },
-    humidity: { min: 85 },
-    temp: { min: 70 },
-  };
+test.describe("combining rules", () => {
+  const rules = [
+    { metric: "precip", ideal: { max: 20 }, limit: { max: 40 } },
+    { metric: "wind", ideal: { max: 10 }, limit: { max: 15 } },
+    { metric: "temp", ideal: { min: 60 }, limit: { min: 50 } },
+  ];
+  const good = { hour: 12, precip: 0, wind: 5, temp: 70 };
 
-  test("the first matching rule wins", async ({ page }) => {
+  test("the worst state wins, whatever the rule order", async ({ page }) => {
     const hours = [
-      all,
-      { ...all, precip: 0 },
-      { ...all, precip: 0, gust: 0 },
-      { ...all, precip: 0, gust: 0, wind: 0 },
-      { ...all, precip: 0, gust: 0, wind: 0, cloud: 0 },
-      { hour: 12, temp: 75 },
-      { hour: 12 },
-      { ...all, precip: 95 }, // above the rain max, so gusts show instead
+      good,
+      { ...good, precip: 30 }, // marginal
+      { ...good, precip: 30, wind: null }, // marginal and unknown
+      { ...good, precip: 30, temp: 40 }, // marginal and blocked
+      { ...good, precip: null, temp: 40 }, // unknown and blocked
+      { ...good, precip: 30, wind: null, temp: 40 },
     ];
-    expect(await highlightsFor(page, hours, toRules(ranges))).toEqual([
-      "rain",
-      "gust",
-      "wind",
-      "cloud",
-      "humidity",
+    const expected = ["ideal", "rain?", "unknown", "temp", "temp", "temp"];
+    expect(await highlightsFor(page, hours, rules)).toEqual(expected);
+    expect(await highlightsFor(page, hours, [...rules].reverse())).toEqual(
+      expected,
+    );
+  });
+
+  test("the first rule listed sets the color when several tie", async ({
+    page,
+  }) => {
+    const hours = [
+      { hour: 12, precip: 50, wind: 20, temp: 40 }, // all blocked
+      { hour: 12, precip: 30, wind: 12, temp: 55 }, // all marginal
+    ];
+    expect(await highlightsFor(page, hours, rules)).toEqual(["rain", "rain?"]);
+    expect(await highlightsFor(page, hours, [...rules].reverse())).toEqual([
       "temp",
-      null,
-      "gust",
+      "temp?",
     ]);
   });
 
-  test("the order comes from the list, not the metric", async ({ page }) => {
-    const hours = [all, { ...all, temp: 0 }, { ...all, temp: 0, humidity: 0 }];
-    expect(
-      await highlightsFor(page, hours, toRules(ranges).reverse()),
-    ).toEqual(["temp", "humidity", "cloud"]);
+  test("evaluateHour lists every rule that causes the state", async ({
+    page,
+  }) => {
+    const data = buildData([
+      good,
+      { ...good, precip: 50, wind: 20 },
+      { ...good, wind: 12, temp: 55 },
+    ]);
+    const results = await page.evaluate(
+      ({ rules, data }) =>
+        [0, 1, 2].map((i) => {
+          const { state, causes } = evaluateHour(rules, data, i);
+          return [state, causes.map((rule) => rule.metric)];
+        }),
+      { rules, data },
+    );
+    expect(results).toEqual([
+      ["ideal", ["precip", "wind", "temp"]],
+      ["blocked", ["precip", "wind"]],
+      ["marginal", ["wind", "temp"]],
+    ]);
   });
 
   test("a metric can have several rules with their own colors", async ({
     page,
   }) => {
     const rules = [
-      { metric: "temp", max: 50, color: "white" },
-      { metric: "temp", min: 90, color: "#ff9f43" },
-      { metric: "temp", min: 50, max: 90, color: "#ebe834" },
+      {
+        metric: "temp",
+        ideal: { min: 55 },
+        limit: { min: 50 },
+        color: "white",
+      },
+      { metric: "temp", ideal: { max: 81 }, limit: { max: 90 } },
     ];
-    const hours = [32, 50, 50.1, 89.9, 90, 100].map((temp) => ({ temp }));
-    // 50 and 90 are in two rules each: the first one wins
+    const hours = [49, 50, 55, 81, 90, 91].map((temp) => ({ temp }));
     expect(await highlightsFor(page, hours, rules)).toEqual([
-      "white",
-      "white",
+      "cold",
+      "cold?",
+      "ideal",
+      "ideal",
+      "temp?",
       "temp",
-      "temp",
-      "orange",
-      "orange",
-    ]);
-    // With the wide rule first, it takes the shared values
-    expect(
-      await highlightsFor(page, hours, [rules[2], rules[0], rules[1]]),
-    ).toEqual(["white", "temp", "temp", "temp", "temp", "orange"]);
-  });
-
-  test("each rule has its own time limits", async ({ page }) => {
-    const hours = [7, 12].flatMap((hour) => [
-      { hour, temp: 40 },
-      { hour, temp: 95 },
-    ]);
-    const rules = [
-      { metric: "temp", max: 50, maxTime: "0800", color: "white" },
-      { metric: "temp", min: 90, minTime: "0900", color: "#ff9f43" },
-    ];
-    expect(await highlightsFor(page, hours, rules)).toEqual([
-      "white",
-      null,
-      null,
-      "orange",
     ]);
   });
 
-  test("a missing value doesn't fall through to a later rule", async ({
-    page,
-  }) => {
-    const hours = [
-      { hour: 12, temp: 75 },
-      { hour: 12, temp: 75, precip: null },
-      { hour: 12, temp: 75, precip: undefined },
-      { hour: 7, temp: 75, precip: null }, // outside the rain rule's hours
-    ];
-    const rules = toRules({
-      precip: { min: 40, minTime: "0800" },
-      temp: { min: 70 },
-    });
-    expect(await highlightsFor(page, hours, rules)).toEqual([
-      "temp",
-      null,
-      null,
-      "temp",
-    ]);
+  test("nothing is shaded without rules", async ({ page }) => {
+    expect(await highlightsFor(page, [good], [])).toEqual([null]);
   });
 });
 
-test.describe("colors", () => {
-  test("accepts any CSS color", async ({ page }) => {
-    const colors = ["white", "#fff", "rgb(255, 255, 255)", "hsl(0 0% 100%)"];
-    for (const color of colors) {
-      const rules = [{ metric: "temp", min: 70, color }];
-      expect(await highlightsFor(page, [{ temp: 75 }], rules)).toEqual([
-        "white",
+test.describe("time limits", () => {
+  const rules = [{ metric: "temp", ideal: { min: 60 }, limit: { min: 50 } }];
+  const hoursOfDay = [0, 7, 8, 12, 18, 19, 22];
+
+  test("only ideal and marginal hours are limited", async ({ page }) => {
+    const times = { minTime: "0800", maxTime: "1800" };
+    for (const [temp, atNight, byDay] of [
+      [70, null, "ideal"],
+      [55, null, "temp?"],
+      [40, "temp", "temp"],
+      [null, "unknown", "unknown"],
+    ]) {
+      const hours = [7, 8, 18, 19].map((hour) => ({ hour, temp }));
+      expect(await highlightsFor(page, hours, rules, times)).toEqual([
+        atNight,
+        byDay,
+        byDay,
+        atNight,
       ]);
     }
   });
 
-  for (const color of ["whiet", "#12", "", undefined]) {
-    test(`rejects an invalid color: ${JSON.stringify(color)}`, async ({
-      page,
-    }) => {
-      // Rejected even when no hour matches the rule
-      const rules = [{ metric: "temp", min: 1000, color }];
-      await expect(
-        draw(page, buildData([{ temp: 75 }]), rules),
-      ).rejects.toThrow(`Invalid color "${color}"`);
-    });
-  }
-});
-
-test("rejects an unknown metric", async ({ page }) => {
-  const rules = [{ metric: "rain", min: 40, color: "white" }];
-  await expect(draw(page, buildData([{}]), rules)).rejects.toThrow(
-    'Unknown metric "rain"',
-  );
-});
-
-test.describe("time limits", () => {
-  const hoursOfDay = [0, 7, 8, 12, 18, 19, 22];
-
-  for (const { metric, name } of [
-    { metric: "temp", name: "temp" },
-    { metric: "cloud", name: "cloud" },
-    { metric: "precip", name: "rain" },
-    { metric: "wind", name: "wind" },
-    { metric: "gust", name: "gust" },
-    { metric: "humidity", name: "humidity" },
+  for (const [times, expected] of [
+    [{ minTime: "0800", maxTime: "1800" }, [8, 12, 18]],
+    [{ minTime: "0801", maxTime: "1759" }, [12]],
+    [{ minTime: "0800" }, [8, 12, 18, 19, 22]],
+    [{ maxTime: "1800" }, [0, 7, 8, 12, 18]],
+    // null works the same as leaving a limit out
+    [{ minTime: "0800", maxTime: null }, [8, 12, 18, 19, 22]],
+    [{ minTime: null, maxTime: "1800" }, [0, 7, 8, 12, 18]],
+    // Overnight
+    [{ minTime: "1900", maxTime: "0700" }, [0, 7, 19, 22]],
+    // There is no default time limit
+    [{}, hoursOfDay],
+    [{ minTime: null, maxTime: null }, hoursOfDay],
   ]) {
-    test(`${metric}: only highlights within its time limits`, async ({
-      page,
-    }) => {
-      const hours = hoursOfDay.map((hour) => ({ hour, [metric]: 50 }));
-      const highlightedHours = async (times) => {
-        const rules = toRules({ [metric]: { min: 40, max: 60, ...times } });
-        const result = await highlightsFor(page, hours, rules);
-        return hoursOfDay.filter((_, i) => result[i] === name);
-      };
-
-      // Both limits are inclusive
-      expect(
-        await highlightedHours({ minTime: "0800", maxTime: "1800" }),
-      ).toEqual([8, 12, 18]);
-      expect(
-        await highlightedHours({ minTime: "0801", maxTime: "1759" }),
-      ).toEqual([12]);
-      expect(await highlightedHours({ minTime: "0800" })).toEqual([
-        8, 12, 18, 19, 22,
-      ]);
-      expect(await highlightedHours({ maxTime: "1800" })).toEqual([
-        0, 7, 8, 12, 18,
-      ]);
-      // null works the same as leaving a limit out
-      expect(
-        await highlightedHours({ minTime: "0800", maxTime: null }),
-      ).toEqual([8, 12, 18, 19, 22]);
-      expect(
-        await highlightedHours({ minTime: null, maxTime: "1800" }),
-      ).toEqual([0, 7, 8, 12, 18]);
-      // Overnight
-      expect(
-        await highlightedHours({ minTime: "1900", maxTime: "0700" }),
-      ).toEqual([0, 7, 19, 22]);
-      // There is no default time limit
-      expect(await highlightedHours({})).toEqual(hoursOfDay);
-      expect(await highlightedHours({ minTime: null, maxTime: null })).toEqual(
-        hoursOfDay,
+    test(`shows ideal hours for ${JSON.stringify(times)}`, async ({ page }) => {
+      const hours = hoursOfDay.map((hour) => ({ hour, temp: 70 }));
+      const result = await highlightsFor(page, hours, rules, times);
+      expect(hoursOfDay.filter((_, i) => result[i] === "ideal")).toEqual(
+        expected,
       );
     });
   }
-
-  test("outside its hours, a condition lets the next one show", async ({
-    page,
-  }) => {
-    const hours = [7, 8].map((hour) => ({ hour, precip: 50, wind: 15 }));
-    const rules = toRules({
-      precip: { min: 40, minTime: "0800" },
-      wind: { min: 12 },
-    });
-    expect(await highlightsFor(page, hours, rules)).toEqual(["wind", "rain"]);
-  });
 
   for (const badTime of ["8am", "800", "2400", 800]) {
     test(`rejects an invalid time: ${JSON.stringify(badTime)}`, async ({
       page,
     }) => {
-      const rules = toRules({ temp: { min: 70, minTime: badTime } });
-      await expect(
-        draw(page, buildData([{ temp: 75 }]), rules),
-      ).rejects.toThrow(`Invalid time "${badTime}"`);
+      for (const option of ["minTime", "maxTime"]) {
+        await expect(
+          draw(page, buildData([{}]), { rules, [option]: badTime }),
+        ).rejects.toThrow(`Invalid time "${badTime}"`);
+      }
     });
   }
 });
 
+test.describe("rule mistakes", () => {
+  const limit = { max: 40 };
+  for (const [name, rule, message] of [
+    ["unknown metric", { metric: "rain", limit }, 'Unknown metric "rain"'],
+    ["no ranges", { metric: "precip" }, "needs an ideal or limit range"],
+    [
+      "the old format, where min and max marked a problem",
+      { metric: "precip", min: 40, color: "blue" },
+      'Unknown option "min" in the precip rule',
+    ],
+    [
+      "time limits on a rule",
+      { metric: "precip", limit, minTime: "0800" },
+      'Unknown option "minTime" in the precip rule',
+    ],
+    [
+      "a misspelled color",
+      { metric: "precip", limit, color: "bleu" },
+      'Invalid color "bleu"',
+    ],
+    [
+      "an empty color",
+      { metric: "precip", limit, color: "" },
+      'Invalid color ""',
+    ],
+  ]) {
+    test(`rejects ${name}`, async ({ page }) => {
+      await expect(
+        draw(page, buildData([{}]), { rules: [rule] }),
+      ).rejects.toThrow(message);
+    });
+  }
+
+  for (const [metric, field] of [
+    ["gust", "windGusts"],
+    ["humidity", "humidity"],
+  ]) {
+    test(`rejects a ${metric} rule without ${metric} data`, async ({
+      page,
+    }) => {
+      await expect(
+        draw(page, sampleData, { rules: [{ metric, limit }] }),
+      ).rejects.toThrow(`Missing ${field} data`);
+    });
+  }
+});
+
+test("accepts any CSS color", async ({ page }) => {
+  const colors = ["white", "#fff", "rgb(255, 255, 255)", "hsl(0 0% 100%)"];
+  for (const color of colors) {
+    const rules = [{ metric: "temp", limit: { min: 50 }, color }];
+    expect(await highlightsFor(page, [{ temp: 40 }], rules)).toEqual(["cold"]);
+  }
+});
+
 test.describe("wind gusts and humidity", () => {
-  const rules = toRules({ gust: { min: 25 }, humidity: { min: 85 } });
   const data = {
     ...sampleData,
     windGusts: sampleData.windSpeed.map((wind) => wind * 1.5),
@@ -352,48 +365,46 @@ test.describe("wind gusts and humidity", () => {
   };
 
   test("match the reference image", async ({ page }) => {
-    await draw(page, data, rules);
+    await draw(page, data, {
+      rules: [
+        { metric: "gust", ideal: { max: 15 }, limit: { max: 25 } },
+        { metric: "humidity", ideal: { max: 76 }, limit: { max: 85 } },
+      ],
+    });
     await expect(page.locator("#test-graph canvas")).toHaveScreenshot(
       "gusts-and-humidity.png",
     );
   });
 
-  test("are not shown on graphs that don't highlight them", async ({
-    page,
-  }) => {
-    await draw(page, data, SAMPLE_RULES);
+  test("are not shown on graphs without rules for them", async ({ page }) => {
+    await draw(page, data, SAMPLE_SETTINGS);
     await expect(page.locator("#test-graph canvas")).toHaveScreenshot(
-      "min-and-max.png",
+      "sample-states.png",
     );
   });
-
-  for (const [metric, field] of [
-    ["gust", "windGusts"],
-    ["humidity", "humidity"],
-  ]) {
-    test(`${metric}: fails instead of looking clear without data`, async ({
-      page,
-    }) => {
-      await expect(
-        draw(page, sampleData, toRules({ [metric]: { min: 25 } })),
-      ).rejects.toThrow(`Missing ${field} data`);
-    });
-  }
 });
 
 test("redrawing replaces the previous graph", async ({ page }) => {
-  await draw(page, sampleData, SAMPLE_RULES);
-  await draw(page, sampleData, []);
+  await draw(page, sampleData, SAMPLE_SETTINGS);
+  await draw(page, sampleData, {});
   await expect(page.locator("#test-graph canvas")).toHaveCount(1);
   expect(await highlightsOf(page, 96)).toEqual(expandRuns(96, []));
 });
 
 test("two graphs on one page keep their own highlights", async ({ page }) => {
-  const data = buildData([{ temp: 75 }, { wind: 15 }]);
-  await draw(page, data, toRules({ temp: SAMPLE_RANGES.temp }), "a");
-  await draw(page, data, toRules({ wind: SAMPLE_RANGES.wind }), "b");
-  expect(await highlightsOf(page, 3, "a")).toEqual(["temp", null, null]);
-  expect(await highlightsOf(page, 3, "b")).toEqual([null, "wind", null]);
+  const data = buildData([{ temp: 75 }, { temp: 40, wind: 20 }]);
+  const temp = { metric: "temp", limit: { min: 50 } };
+  const wind = { metric: "wind", limit: { max: 15 } };
+  await draw(page, data, { rules: [temp] }, "a");
+  await draw(page, data, { rules: [wind] }, "b");
+  expect((await highlightsOf(page, 3, "a")).slice(0, 2)).toEqual([
+    "ideal",
+    "temp",
+  ]);
+  expect((await highlightsOf(page, 3, "b")).slice(0, 2)).toEqual([
+    "ideal",
+    "wind",
+  ]);
 });
 
 // Known issue: the last hour's highlight is drawn with a width of 0.
@@ -405,11 +416,11 @@ test("known issue: the last hour is highlighted when it qualifies", async ({
   test.fail();
   const data = buildData(
     [
-      { hour: 12, wind: 15 },
-      { hour: 13, wind: 15 },
+      { hour: 12, wind: 20 },
+      { hour: 13, wind: 20 },
     ],
     { addBlankHour: false },
   );
-  await draw(page, data, SAMPLE_RULES);
+  await draw(page, data, { rules: [{ metric: "wind", limit: { max: 15 } }] });
   expect(await highlightsOf(page, 2)).toEqual(["wind", "wind"]);
 });
