@@ -74,11 +74,19 @@ const GRAPH_COLORS = {
 // Hours of live weather shown on each graph
 const LIVE_GRAPH_HOURS = 96;
 
+// Metrics a rule can use. field is the name of the metric's data.
+const METRICS = {
+  temp: { label: "Temperature", unit: "°F", field: "temps" },
+  cloud: { label: "Clouds", unit: "%", field: "cloudCover" },
+  precip: { label: "Rain", unit: "%", field: "precipProb" },
+  wind: { label: "Wind", unit: " mph", field: "windSpeed" },
+  gust: { label: "Wind gusts", unit: " mph", field: "windGusts" },
+  humidity: { label: "Humidity", unit: "%", field: "humidity" },
+};
+
 // True when min <= value <= max. A null or omitted min or max means no limit on
-// that side. No range at all means the metric is never highlighted.
-function isInRange(value, range) {
-  if (!range || value == null) return false;
-  const { min = null, max = null } = range;
+// that side.
+function isInRange(value, { min = null, max = null }) {
   return (min === null || value >= min) && (max === null || value <= max);
 }
 
@@ -87,30 +95,41 @@ const TIME_FORMAT = /^([01]\d|2[0-3])[0-5]\d$/; // "0000" to "2359"
 // True when time is from minTime to maxTime, inclusive. All are 24-hour strings
 // such as "0800". A null or omitted limit means no limit on that side. When
 // minTime is later than maxTime the range runs overnight, e.g. "2000" to "0600".
-function isInTimeRange(time, range) {
-  const { minTime = null, maxTime = null } = range || {};
-  for (const limit of [minTime, maxTime]) {
-    if (limit !== null && !TIME_FORMAT.test(limit)) {
-      throw new Error(`Invalid time "${limit}": use 24-hour "HHMM"`);
-    }
-  }
+function isInTimeRange(time, { minTime = null, maxTime = null }) {
   const afterMin = minTime === null || time >= minTime;
   const beforeMax = maxTime === null || time <= maxTime;
   const isOvernight = minTime !== null && maxTime !== null && minTime > maxTime;
   return isOvernight ? afterMin || beforeMax : afterMin && beforeMax;
 }
 
-// Ranges can be one range or a list, e.g. [{ max: 50 }, { min: 90 }].
-// True when any of them includes the value at that time.
-function matchesRanges(value, time, ranges) {
-  return toRangeList(ranges).some(
-    (range) => isInTimeRange(time, range) && isInRange(value, range),
-  );
+// Throws an error for a mistake in a rule, so it can't be silently ignored
+function checkRule({ metric, color, minTime = null, maxTime = null }, data) {
+  if (!Object.hasOwn(METRICS, metric)) {
+    throw new Error(`Unknown metric "${metric}"`);
+  }
+  if (!CSS.supports("color", color)) {
+    throw new Error(`Invalid color "${color}"`);
+  }
+  for (const limit of [minTime, maxTime]) {
+    if (limit !== null && !TIME_FORMAT.test(limit)) {
+      throw new Error(`Invalid time "${limit}": use 24-hour "HHMM"`);
+    }
+  }
+  const { field } = METRICS[metric];
+  if (!data[field]) throw new Error(`Missing ${field} data`);
 }
 
-function toRangeList(ranges) {
-  if (!ranges) return [];
-  return Array.isArray(ranges) ? ranges : [ranges];
+// Returns the first rule that matches hour i, or null. If a value is missing,
+// the hour gets no highlight: a later rule could wrongly make it look good.
+function findMatchingRule(rules, data, i) {
+  const time = data.times[i].slice(11, 16).replace(":", ""); // "0800"
+  for (const rule of rules) {
+    if (!isInTimeRange(time, rule)) continue;
+    const value = data[METRICS[rule.metric].field][i];
+    if (value == null) return null;
+    if (isInRange(value, rule)) return rule;
+  }
+  return null;
 }
 
 // Utility function to format date for API
@@ -288,15 +307,6 @@ function degreeToDirection(degrees) {
   throw new Error("could not determine direction");
 }
 
-const METRIC_LABELS = [
-  { metric: "temp", label: "Temperature", unit: "°F" },
-  { metric: "cloud", label: "Clouds", unit: "%" },
-  { metric: "precip", label: "Rain", unit: "%" },
-  { metric: "wind", label: "Wind", unit: " mph" },
-  { metric: "gust", label: "Wind gusts", unit: " mph" },
-  { metric: "humidity", label: "Humidity", unit: "%" },
-];
-
 // "0800" -> "8am", "1830" -> "6:30pm"
 function formatTime(time) {
   if (!TIME_FORMAT.test(time)) return time;
@@ -321,18 +331,29 @@ function describeTimes({ minTime = null, maxTime = null }) {
   return "";
 }
 
-// Describes the highlight settings, e.g.
-// "Highlights: Temperature 70 to 90°F (8am to 6pm) · Wind 17 mph or more"
-function describeRanges(highlightRanges = {}) {
-  const parts = METRIC_LABELS.filter(
-    ({ metric }) => toRangeList(highlightRanges[metric]).length > 0,
-  ).map(({ metric, label, unit }) => {
-    const ranges = toRangeList(highlightRanges[metric]).map(
-      (range) => describeValues(range, unit) + describeTimes(range),
-    );
-    return `${label} ${ranges.join(", or ")}`;
+// Describes a rule, e.g. "Ideal: Temperature 75 to 95°F (8am to 6pm)"
+function describeRule(rule) {
+  const { label, unit } = METRICS[rule.metric] || { label: rule.metric, unit: "" };
+  const prefix = rule.label ? `${rule.label}: ` : "";
+  return `${prefix}${label} ${describeValues(rule, unit)}${describeTimes(rule)}`;
+}
+
+// Builds the list of rules shown below a graph's title, in priority order
+function createRuleList(rules) {
+  const list = document.createElement("ol");
+  list.className = "highlight-settings";
+  if (rules.length === 0) list.textContent = "No highlights";
+
+  rules.forEach((rule) => {
+    const swatch = document.createElement("span");
+    swatch.className = "swatch";
+    swatch.style.color = rule.color;
+
+    const item = document.createElement("li");
+    item.append(swatch, describeRule(rule));
+    list.append(item);
   });
-  return `Highlights: ${parts.join(" · ") || "none"}`;
+  return list;
 }
 
 // Graphs on the page, set by createWeatherGraphs
@@ -341,29 +362,36 @@ let weatherGraphs = [];
 let latestLiveDraw = 0;
 
 /*
-  Builds one graph per item inside #weather-graphs, with its title and highlight
-  settings above it. Called from the HTML:
+  Builds one graph per item inside #weather-graphs, with its title and rules
+  above it. Called from the HTML:
 
     createWeatherGraphs([
       {
         title: "Cycling",
         data: "live", // or an object with the same fields as sampleData
-        highlightRanges: {
-          temp: { min: 70, max: 90, minTime: "0800", maxTime: "1800" },
-          wind: { min: 17 },
-        },
+        rules: [
+          { metric: "precip", min: 40, color: "#4da6ff" },
+          { metric: "temp", min: 75, max: 95, color: "yellow", label: "Ideal",
+            minTime: "0800", maxTime: "1800" },
+        ],
       },
     ]);
 
-  highlightRanges can include temp (°F), cloud (%), precip (% probability),
-  wind (mph), gust (mph) and humidity (%). Metrics left out are not highlighted.
-  Each can have min, max, minTime and maxTime; any left out means no limit.
-  Times are 24-hour "HHMM". A metric can also have a list of ranges, such as
-  temp: [{ max: 50 }, { min: 90 }] to highlight outside 50 to 90.
+  Rules are in priority order: the first one that matches an hour sets its
+  color. A "good conditions" rule should come last, so it only shows when no
+  problem rule matches.
 
-  Gust and humidity lines are only shown on graphs that highlight them.
+  metric    temp (°F), cloud (%), precip (% probability), wind (mph),
+            gust (mph) or humidity (%). Can be used in more than one rule.
+  color     any CSS color
+  min, max  optional, inclusive
+  minTime,  optional, inclusive, 24-hour "HHMM"
+  maxTime
+  label     optional, shown before the rule's description
 
-  An optional note is shown below the highlight settings.
+  Gust and humidity lines are only shown on graphs with rules for them.
+
+  An optional note is shown below the rules.
 
   Graphs with their own data are drawn right away. Live graphs are drawn by
   drawLiveGraphs, which runs when the page loads, when the location changes and
@@ -382,11 +410,7 @@ function createWeatherGraphs(graphs) {
     div.id = `weather-graph-${i + 1}`;
     div.className = "weather-graph";
 
-    const settings = document.createElement("p");
-    settings.className = "highlight-settings";
-    settings.textContent = describeRanges(graph.highlightRanges);
-
-    container.append(title, settings);
+    container.append(title, createRuleList(graph.rules || []));
     if (graph.note) {
       const note = document.createElement("p");
       note.className = "graph-note";
@@ -414,7 +438,7 @@ function drawGraph(graph, data) {
     drawTemperatureGraph({
       divId: graph.divId,
       ...data,
-      highlightRanges: graph.highlightRanges,
+      rules: graph.rules,
     });
   } catch (error) {
     console.error(`Error drawing graph "${graph.title}":`, error);
@@ -499,13 +523,21 @@ function drawTemperatureGraph({
   windSpeed,
   windGusts,
   humidity,
-  highlightRanges = {},
+  rules = [],
 }) {
-  const showGusts = toRangeList(highlightRanges.gust).length > 0;
-  const showHumidity = toRangeList(highlightRanges.humidity).length > 0;
-  // Without this, missing data would look like good conditions
-  if (showGusts && !windGusts) throw new Error("Missing windGusts data");
-  if (showHumidity && !humidity) throw new Error("Missing humidity data");
+  const data = {
+    times,
+    temps,
+    cloudCover,
+    precipProb,
+    windSpeed,
+    windGusts,
+    humidity,
+  };
+  rules.forEach((rule) => checkRule(rule, data));
+
+  const showGusts = rules.some((rule) => rule.metric === "gust");
+  const showHumidity = rules.some((rule) => rule.metric === "humidity");
   // Top of the graph for wind speed and gusts, in mph
   const windScaleMax = showGusts ? 40 : 20;
 
@@ -564,60 +596,17 @@ function drawTemperatureGraph({
     ctx.fillText(Math.round(percent) + "%", canvas.width - padding + 5, y + 4);
   }
 
-  // Highlight rules in priority order: the first match wins for each hour
-  // metric property is kept for identification purposes
-  const highlightConfig = [
-    {
-      metric: "precip",
-      valueAt: (i) => precipProb[i],
-      range: highlightRanges.precip,
-      color: GRAPH_COLORS.precip,
-    },
-    {
-      metric: "gust",
-      valueAt: (i) => windGusts?.[i],
-      range: highlightRanges.gust,
-      color: GRAPH_COLORS.gust,
-    },
-    {
-      metric: "wind",
-      valueAt: (i) => windSpeed[i],
-      range: highlightRanges.wind,
-      color: GRAPH_COLORS.wind,
-    },
-    {
-      metric: "cloud",
-      valueAt: (i) => cloudCover[i],
-      range: highlightRanges.cloud,
-      color: GRAPH_COLORS.cloud,
-    },
-    {
-      metric: "humidity",
-      valueAt: (i) => humidity?.[i],
-      range: highlightRanges.humidity,
-      color: GRAPH_COLORS.humidity,
-    },
-    {
-      metric: "temp",
-      valueAt: (i) => temps[i],
-      range: highlightRanges.temp,
-      color: GRAPH_COLORS.temp,
-    },
-  ];
-
+  // Shade each hour with the color of the first rule it matches
+  ctx.globalAlpha = 0.2;
   temps.forEach((_, i) => {
+    const rule = findMatchingRule(rules, data, i);
+    if (!rule) return;
     const x = padding + (graphWidth / (dataPoints - 1)) * i;
     const width = i < dataPoints - 1 ? graphWidth / (dataPoints - 1) : 0;
-    const time = times[i].slice(11, 16).replace(":", ""); // "0800"
-
-    for (const cfg of highlightConfig) {
-      if (matchesRanges(cfg.valueAt(i), time, cfg.range)) {
-        ctx.fillStyle = cfg.color + "33";
-        ctx.fillRect(x - width / 2, padding, width, graphHeight);
-        break; // only one highlight per column
-      }
-    }
+    ctx.fillStyle = rule.color;
+    ctx.fillRect(x - width / 2, padding, width, graphHeight);
   });
+  ctx.globalAlpha = 1;
 
   // Draw vertical grid lines at midnight, 6am, 12pm, and 6pm
   ctx.strokeStyle = "#195117ff";

@@ -6,40 +6,64 @@ const APP_URL = pathToFileURL(path.join(__dirname, "../index_v3.html")).href;
 
 // Written out here, not read from the app, so changing the app's defaults
 // doesn't change what these tests expect.
+const COLORS = {
+  precip: "#4da6ff",
+  gust: "#c77dff",
+  wind: "#ff6b6b",
+  cloud: "#888888",
+  humidity: "#2ed9a3",
+  temp: "#ebe834",
+};
+
+// Turns { precip: { min: 40 }, ... } into a list of rules, in the order given
+function toRules(ranges) {
+  return Object.entries(ranges).map(([metric, range]) => ({
+    metric,
+    color: COLORS[metric],
+    ...range,
+  }));
+}
+
 const SAMPLE_RANGES = {
-  temp: { min: 70, max: 90, minTime: "0800", maxTime: "1800" },
-  cloud: { min: 50, max: 80 },
   precip: { min: 30, max: 80 },
   wind: { min: 12, max: 18 },
+  cloud: { min: 50, max: 80 },
+  temp: { min: 70, max: 90, minTime: "0800", maxTime: "1800" },
 };
-const MIN_ONLY_RANGES = {
-  temp: { min: 70, max: null, minTime: "0800", maxTime: "1800" },
-  cloud: { min: 80, max: null },
+const SAMPLE_RULES = toRules(SAMPLE_RANGES);
+const MIN_ONLY_RULES = toRules({
   precip: { min: 40, max: null },
   wind: { min: 17, max: null },
-};
+  cloud: { min: 80, max: null },
+  temp: { min: 70, max: null, minTime: "0800", maxTime: "1800" },
+});
 // No weather value reaches these, so nothing is highlighted.
 const NEVER = { min: 1000, max: null };
-const NO_MATCH_RANGES = { temp: NEVER, cloud: NEVER, precip: NEVER, wind: NEVER };
+const NO_MATCH_RULES = toRules({
+  precip: NEVER,
+  wind: NEVER,
+  cloud: NEVER,
+  temp: NEVER,
+});
 
 // Draws a graph in its own div, separate from the app's own graphs.
-async function draw(page, data, highlightRanges, id = "test-graph") {
+async function draw(page, data, rules, id = "test-graph") {
   await page.evaluate(
-    ({ data, highlightRanges, id }) => {
+    ({ data, rules, id }) => {
       if (!document.getElementById(id)) {
         const div = document.createElement("div");
         div.id = id;
         div.className = "weather-graph";
         document.body.appendChild(div);
       }
-      drawTemperatureGraph({ divId: `#${id}`, ...data, highlightRanges });
+      drawTemperatureGraph({ divId: `#${id}`, ...data, rules });
     },
-    { data, highlightRanges, id },
+    { data, rules, id },
   );
 }
 
 // Reads the drawn pixels and returns one entry per hour:
-// "rain", "gust", "wind", "cloud", "humidity", "temp" or null (no highlight).
+// "rain", "gust", "wind", "cloud", "humidity", "temp", "white", "orange" or null (no highlight).
 async function highlightsOf(page, hourCount, id = "test-graph") {
   return page.evaluate(
     ({ hourCount, id }) => {
@@ -51,6 +75,8 @@ async function highlightsOf(page, hourCount, id = "test-graph") {
         cloud: [51, 51, 51],
         humidity: [33, 67, 57],
         temp: [71, 70, 34],
+        white: [75, 75, 75],
+        orange: [75, 56, 37], // #ff9f43
         none: [30, 30, 30],
       };
       const canvas = document.querySelector(`#${id} canvas`);
@@ -95,7 +121,7 @@ function expandRuns(hourCount, runs) {
 }
 
 // Expected highlights for the sample data. Hour index 0 is Dec 8, 3am.
-const SAMPLE_RANGES_HIGHLIGHTS = expandRuns(96, [
+const SAMPLE_HIGHLIGHTS = expandRuns(96, [
   ["wind", 1, 2],
   ["temp", 5, 5],
   ["wind", 6, 10],
@@ -111,7 +137,7 @@ const SAMPLE_RANGES_HIGHLIGHTS = expandRuns(96, [
   ["temp", 80, 87],
   ["wind", 88, 89],
 ]);
-const MIN_ONLY_RANGES_HIGHLIGHTS = expandRuns(96, [
+const MIN_ONLY_HIGHLIGHTS = expandRuns(96, [
   ["temp", 5, 15],
   ["temp", 32, 32],
   ["cloud", 33, 38],
@@ -122,13 +148,15 @@ const MIN_ONLY_RANGES_HIGHLIGHTS = expandRuns(96, [
 
 module.exports = {
   APP_URL,
-  MIN_ONLY_RANGES,
-  MIN_ONLY_RANGES_HIGHLIGHTS,
-  NO_MATCH_RANGES,
+  MIN_ONLY_HIGHLIGHTS,
+  MIN_ONLY_RULES,
+  NO_MATCH_RULES,
+  SAMPLE_HIGHLIGHTS,
   SAMPLE_RANGES,
-  SAMPLE_RANGES_HIGHLIGHTS,
+  SAMPLE_RULES,
   draw,
   expandRuns,
   highlightsOf,
   sampleData,
+  toRules,
 };

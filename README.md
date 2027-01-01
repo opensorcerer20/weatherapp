@@ -42,6 +42,7 @@ And here is one using current data:
 - **Time limits**: Each highlight can now have its own `minTime` and `maxTime` in 24-hour format (such as "0800" and "1800"), replacing the built-in 8am to 6pm limit on temperature.
 - **More time limit tests**: Added tests for setting only one of `minTime` and `maxTime` while the other is `null`.
 - **Visuals for trades**: Added live visuals for roofing, exterior painting and landscaping, with support for wind gusts, humidity and more than one range per metric.
+- **Highlight rules**: Each visual now takes a list of rules in priority order, each with its own range and color, and yellow marks ideal hours when no problem rule above it matches.
 
 ## potential v4
 

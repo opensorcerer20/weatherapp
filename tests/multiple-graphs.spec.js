@@ -1,13 +1,14 @@
 const { test, expect } = require("@playwright/test");
 const {
   APP_URL,
-  MIN_ONLY_RANGES,
-  MIN_ONLY_RANGES_HIGHLIGHTS,
-  SAMPLE_RANGES,
-  SAMPLE_RANGES_HIGHLIGHTS,
+  MIN_ONLY_HIGHLIGHTS,
+  MIN_ONLY_RULES,
+  SAMPLE_HIGHLIGHTS,
+  SAMPLE_RULES,
   expandRuns,
   highlightsOf,
   sampleData,
+  toRules,
 } = require("./helpers");
 
 const HOURS = sampleData.times.length;
@@ -57,15 +58,15 @@ async function createGraphs(page, graphs) {
   }, graphs);
 }
 
-const live = (title, highlightRanges) => ({
+const live = (title, rules) => ({
   title,
   data: "live",
-  highlightRanges,
+  rules,
 });
-const sample = (title, highlightRanges) => ({
+const sample = (title, rules) => ({
   title,
   data: sampleData,
-  highlightRanges,
+  rules,
 });
 
 test.beforeEach(async ({ page }) => {
@@ -89,17 +90,23 @@ test("the page shows every graph", async ({ page }) => {
   ]);
   await expect(page.locator("#weather-graphs canvas")).toHaveCount(5);
   expect(await highlightsOf(page, HOURS, "weather-graph-1")).toEqual(
-    MIN_ONLY_RANGES_HIGHLIGHTS,
+    expandRuns(HOURS, [
+      ["temp", 5, 15],
+      ["cloud", 33, 38],
+      ["rain", 54, 65],
+      ["wind", 80, 87],
+    ]),
   );
   expect(await highlightsOf(page, HOURS, "weather-graph-5")).toEqual(
-    SAMPLE_RANGES_HIGHLIGHTS,
+    SAMPLE_HIGHLIGHTS,
   );
 });
 
-test("each trade's graph highlights its own problem conditions", async ({
+test("each trade's graph highlights its own problems and ideal hours", async ({
   page,
 }) => {
-  // Mild weather, except for one condition in each of the first hours
+  // Mild weather, except for one condition in each of the first hours.
+  // Ideal (yellow) only shows from 8am, which is hour 5, to 6pm.
   const hours = [
     { wind_gusts_10m: 24.9 },
     { wind_gusts_10m: 25 },
@@ -127,26 +134,39 @@ test("each trade's graph highlights its own problem conditions", async ({
   await page.goto(APP_URL);
   await expect(page.locator("#weather-graphs canvas")).toHaveCount(5);
   expect(requests).toHaveLength(1);
+  const restIsIdeal = [
+    ["temp", 11, 15],
+    ["temp", 29, 39],
+    ["temp", 53, 63],
+    ["temp", 77, 87],
+  ];
 
   expect(await highlightsOf(page, HOURS, "weather-graph-2")).toEqual(
     expandRuns(HOURS, [
       ["gust", 1, 1],
       ["rain", 3, 4],
-      ["temp", 9, 10],
+      ["temp", 5, 8],
+      ["white", 9, 10],
+      ...restIsIdeal,
     ]),
   );
   expect(await highlightsOf(page, HOURS, "weather-graph-3")).toEqual(
     expandRuns(HOURS, [
       ["wind", 2, 2],
       ["rain", 3, 4],
+      ["temp", 5, 5],
       ["humidity", 6, 6],
-      ["temp", 7, 10],
+      ["orange", 7, 7],
+      ["white", 8, 10],
+      ...restIsIdeal,
     ]),
   );
   expect(await highlightsOf(page, HOURS, "weather-graph-4")).toEqual(
     expandRuns(HOURS, [
       ["rain", 4, 4],
-      ["temp", 10, 10],
+      ["temp", 5, 9],
+      ["white", 10, 10],
+      ...restIsIdeal,
     ]),
   );
 });
@@ -187,16 +207,16 @@ test("several live graphs share one request and keep their own ranges", async ({
   requests = [];
 
   await createGraphs(page, [
-    live("A", MIN_ONLY_RANGES),
-    live("B", SAMPLE_RANGES),
-    live("C", {}),
+    live("A", MIN_ONLY_RULES),
+    live("B", SAMPLE_RULES),
+    live("C", []),
   ]);
   expect(requests).toHaveLength(1);
   expect(await highlightsOf(page, HOURS, "weather-graph-1")).toEqual(
-    MIN_ONLY_RANGES_HIGHLIGHTS,
+    MIN_ONLY_HIGHLIGHTS,
   );
   expect(await highlightsOf(page, HOURS, "weather-graph-2")).toEqual(
-    SAMPLE_RANGES_HIGHLIGHTS,
+    SAMPLE_HIGHLIGHTS,
   );
   expect(await highlightsOf(page, HOURS, "weather-graph-3")).toEqual(
     NO_HIGHLIGHTS,
@@ -209,7 +229,7 @@ test("graphs with their own data make no request", async ({ page }) => {
   await page.evaluate(() => weatherCache.clear());
   requests = [];
 
-  await createGraphs(page, [sample("A", SAMPLE_RANGES)]);
+  await createGraphs(page, [sample("A", SAMPLE_RULES)]);
   await expect(page.locator("#weather-graphs canvas")).toHaveCount(1);
   expect(requests).toHaveLength(0);
 });
@@ -217,9 +237,9 @@ test("graphs with their own data make no request", async ({ page }) => {
 test("changing the location redraws every live graph only", async ({ page }) => {
   await page.goto(APP_URL);
   await createGraphs(page, [
-    live("A", MIN_ONLY_RANGES),
-    live("B", SAMPLE_RANGES),
-    sample("C", SAMPLE_RANGES),
+    live("A", MIN_ONLY_RULES),
+    live("B", SAMPLE_RULES),
+    sample("C", SAMPLE_RULES),
   ]);
   requests = [];
 
@@ -232,7 +252,7 @@ test("changing the location redraws every live graph only", async ({ page }) => 
     NO_HIGHLIGHTS,
   );
   expect(await highlightsOf(page, HOURS, "weather-graph-3")).toEqual(
-    SAMPLE_RANGES_HIGHLIGHTS,
+    SAMPLE_HIGHLIGHTS,
   );
   expect(requests).toHaveLength(1);
 });
@@ -265,7 +285,7 @@ for (const mode of ["offline", "error"]) {
     const liveGraph = page.locator("#weather-graph-1");
     await expect(liveGraph).toHaveText("Error loading graph");
     expect(await highlightsOf(page, HOURS, "weather-graph-5")).toEqual(
-      SAMPLE_RANGES_HIGHLIGHTS,
+      SAMPLE_HIGHLIGHTS,
     );
 
     serviceMode = "ok";
@@ -275,13 +295,11 @@ for (const mode of ["offline", "error"]) {
   });
 }
 
-test("metrics left out of highlightRanges are not highlighted", async ({
-  page,
-}) => {
+test("metrics without a rule are not highlighted", async ({ page }) => {
   await page.goto(APP_URL);
   await createGraphs(page, [
-    sample("Rain only", { precip: { min: 40 } }),
-    { title: "No ranges", data: sampleData },
+    sample("Rain only", toRules({ precip: { min: 40 } })),
+    { title: "No rules", data: sampleData },
   ]);
   expect(await highlightsOf(page, HOURS, "weather-graph-1")).toEqual(
     expandRuns(HOURS, [["rain", 54, 65]]),
@@ -291,57 +309,122 @@ test("metrics left out of highlightRanges are not highlighted", async ({
   );
 });
 
-test("each graph lists its highlight settings below its title", async ({
+test.describe("rules listed below each title", () => {
+  const rulesOf = (page, graphNumber) =>
+    page.locator("#weather-graphs h2 + .highlight-settings").nth(graphNumber - 1);
+
+  test("are in priority order on the page", async ({ page }) => {
+    await page.goto(APP_URL);
+    for (const [i, rules] of [
+      [
+        "Rain 40% or more",
+        "Wind 17 mph or more",
+        "Clouds 80% or more",
+        "Ideal: Temperature 75 to 95°F (8am to 6pm)",
+      ],
+      [
+        "Rain 40% or more",
+        "Wind gusts 25 mph or more",
+        "Temperature 32°F or less",
+        "Ideal: Temperature 32°F or more (8am to 6pm)",
+      ],
+      [
+        "Rain 40% or more",
+        "Wind 15 mph or more",
+        "Humidity 85% or more",
+        "Temperature 50°F or less",
+        "Temperature 90°F or more",
+        "Ideal: Temperature 50 to 90°F (8am to 6pm)",
+      ],
+      [
+        "Rain 60% or more",
+        "Temperature 28°F or less",
+        "Ideal: Temperature 28°F or more (8am to 6pm)",
+      ],
+      [
+        "Rain 30 to 80%",
+        "Wind 12 to 18 mph",
+        "Clouds 50 to 80%",
+        "Temperature 70 to 90°F (8am to 6pm)",
+      ],
+    ].entries()) {
+      await expect(rulesOf(page, i + 1).locator("li")).toHaveText(rules);
+    }
+  });
+
+  test("describe each kind of limit and show its color", async ({ page }) => {
+    await page.goto(APP_URL);
+    await createGraphs(page, [
+      sample("Limits", [
+        { metric: "temp", max: 32, color: "white" },
+        { metric: "precip", min: 0, max: 10, color: "blue" },
+        { metric: "wind", min: null, max: null, color: "red" },
+        { metric: "temp", min: 70, minTime: "0830", color: "red" },
+        { metric: "cloud", max: 20, maxTime: "1200", color: "red" },
+        { metric: "wind", minTime: "2000", maxTime: "0000", color: "red" },
+        {
+          metric: "temp",
+          min: 70,
+          minTime: "0830",
+          maxTime: null,
+          color: "red",
+        },
+        {
+          metric: "cloud",
+          max: 20,
+          minTime: null,
+          maxTime: "1200",
+          color: "red",
+        },
+      ]),
+      sample("No rules", []),
+      { title: "Rules left out", data: sampleData },
+    ]);
+    await expect(rulesOf(page, 1).locator("li")).toHaveText([
+      "Temperature 32°F or less",
+      "Rain 0 to 10%",
+      "Wind any value",
+      "Temperature 70°F or more (from 8:30am)",
+      "Clouds 20% or less (until 12pm)",
+      "Wind any value (8pm to 12am)",
+      "Temperature 70°F or more (from 8:30am)",
+      "Clouds 20% or less (until 12pm)",
+    ]);
+    const swatches = rulesOf(page, 1).locator(".swatch");
+    await expect(swatches.nth(0)).toHaveCSS("color", "rgb(255, 255, 255)");
+    await expect(swatches.nth(1)).toHaveCSS("color", "rgb(0, 0, 255)");
+    await expect(rulesOf(page, 2)).toHaveText("No highlights");
+    await expect(rulesOf(page, 3)).toHaveText("No highlights");
+  });
+});
+
+test("a graph with a bad rule shows an error and doesn't stop the others", async ({
   page,
 }) => {
   await page.goto(APP_URL);
-  const settings = page.locator("#weather-graphs h2 + .highlight-settings");
-  await expect(settings).toHaveText([
-    "Highlights: Temperature 70°F or more (8am to 6pm) · Clouds 80% or more · Rain 40% or more · Wind 17 mph or more",
-    "Highlights: Temperature 32°F or less · Rain 40% or more · Wind gusts 25 mph or more",
-    "Highlights: Temperature 50°F or less, or 90°F or more · Rain 40% or more · Wind 15 mph or more · Humidity 85% or more",
-    "Highlights: Temperature 28°F or less · Rain 60% or more",
-    "Highlights: Temperature 70 to 90°F (8am to 6pm) · Clouds 50 to 80% · Rain 30 to 80% · Wind 12 to 18 mph",
-  ]);
-
   await createGraphs(page, [
-    sample("Max only, and a limit of 0", {
-      temp: { max: 32 },
-      precip: { min: 0, max: 10 },
-    }),
-    sample("No limits", { wind: { min: null, max: null } }),
-    sample("Times", {
-      temp: { min: 70, minTime: "0830" },
-      cloud: { max: 20, maxTime: "1200" },
-      wind: { minTime: "2000", maxTime: "0000" },
-    }),
-    sample("One time set, the other null", {
-      temp: { min: 70, minTime: "0830", maxTime: null },
-      cloud: { max: 20, minTime: null, maxTime: "1200" },
-    }),
-    sample("Nothing highlighted", {}),
-    { title: "No ranges", data: sampleData },
+    sample("Bad metric", [{ metric: "rain", min: 40, color: "blue" }]),
+    sample("Bad color", [{ metric: "temp", min: 40, color: "bleu" }]),
+    sample("Good", SAMPLE_RULES),
   ]);
-  await expect(settings).toHaveText([
-    "Highlights: Temperature 32°F or less · Rain 0 to 10%",
-    "Highlights: Wind any value",
-    "Highlights: Temperature 70°F or more (from 8:30am) · Clouds 20% or less (until 12pm) · Wind any value (8pm to 12am)",
-    "Highlights: Temperature 70°F or more (from 8:30am) · Clouds 20% or less (until 12pm)",
-    "Highlights: none",
-    "Highlights: none",
-  ]);
+  for (const id of ["#weather-graph-1", "#weather-graph-2"]) {
+    await expect(page.locator(id)).toHaveText("Error loading graph");
+  }
+  expect(await highlightsOf(page, HOURS, "weather-graph-3")).toEqual(
+    SAMPLE_HIGHLIGHTS,
+  );
 });
 
 test("a graph with bad data doesn't stop the others", async ({ page }) => {
   await page.goto(APP_URL);
   await createGraphs(page, [
-    { title: "Bad", data: {}, highlightRanges: SAMPLE_RANGES },
-    sample("Good", SAMPLE_RANGES),
+    { title: "Bad", data: {}, rules: SAMPLE_RULES },
+    sample("Good", SAMPLE_RULES),
   ]);
   await expect(page.locator("#weather-graph-1")).toHaveText(
     "Error loading graph",
   );
   expect(await highlightsOf(page, HOURS, "weather-graph-2")).toEqual(
-    SAMPLE_RANGES_HIGHLIGHTS,
+    SAMPLE_HIGHLIGHTS,
   );
 });
