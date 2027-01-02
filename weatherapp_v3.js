@@ -432,12 +432,15 @@ function createRuleTable({ rules = [], minTime, maxTime }) {
       limit ? describeValues(limit, unit) : "–",
     );
   });
-  const allIdeal = addRow(
-    IDEAL_COLOR,
-    "All ideal",
-    describeTimes({ minTime, maxTime }),
-  );
-  allIdeal.lastElementChild.colSpan = 2;
+  addRow(IDEAL_COLOR, "All ideal").lastElementChild.colSpan = 3;
+
+  // No color for the last row, which applies to all of the shading
+  const hours = body.insertRow();
+  hours.insertCell();
+  hours.insertCell().textContent = "Hours";
+  const times = hours.insertCell();
+  times.textContent = describeTimes({ minTime, maxTime });
+  times.colSpan = 2;
   return table;
 }
 
@@ -473,8 +476,7 @@ let latestLiveDraw = 0;
 
   When several rules cause the state, the first one listed sets the color.
 
-  Ideal and marginal hours are only shown from minTime to maxTime (24-hour
-  "HHMM", both optional). Blocked and unknown hours are shown at any time.
+  Hours are only shaded from minTime to maxTime (24-hour "HHMM", both optional).
 
   Rule options:
     metric  temp (°F), cloud (%), precip (% probability), wind (mph),
@@ -487,7 +489,7 @@ let latestLiveDraw = 0;
 
   A rule needs ideal, limit or both. min and max are inclusive and optional.
 
-  Gust and humidity lines are only shown on graphs with rules for them.
+  Only metrics with a rule are drawn: their lines, legend entries and axis labels.
 
   An optional note is shown below the rules.
 
@@ -670,10 +672,9 @@ function drawTemperatureGraph({
   checkTimes({ minTime, maxTime });
   rules.forEach((rule) => checkRule(rule, data));
 
-  const showGusts = rules.some((rule) => rule.metric === "gust");
-  const showHumidity = rules.some((rule) => rule.metric === "humidity");
+  const isShown = (metric) => rules.some((rule) => rule.metric === metric);
   // Top of the graph for wind speed and gusts, in mph
-  const windScaleMax = showGusts ? 40 : 20;
+  const windScaleMax = isShown("gust") ? 40 : 20;
 
   const graphContainer = document.querySelector(divId);
 
@@ -714,6 +715,7 @@ function drawTemperatureGraph({
     ctx.stroke();
 
     // Temperature labels (left side)
+    if (!isShown("temp")) continue;
     const temp = maxTemp - (tempRange / 5) * i;
     ctx.fillStyle = "#eeeeee";
     ctx.font = "12px Arial";
@@ -722,8 +724,9 @@ function drawTemperatureGraph({
   }
 
   // Draw percentage labels (right side)
+  const hasPercentages = ["cloud", "precip", "humidity"].some(isShown);
   ctx.textAlign = "left";
-  for (let i = 0; i <= 5; i++) {
+  for (let i = 0; i <= 5 && hasPercentages; i++) {
     const y = padding + (graphHeight / 5) * i;
     const percent = 100 - (100 / 5) * i;
     ctx.fillStyle = "#eeeeee";
@@ -736,8 +739,7 @@ function drawTemperatureGraph({
     const result = evaluateHour(rules, data, i);
     if (!result) return;
     const time = times[i].slice(11, 16).replace(":", ""); // "0800"
-    const isGood = result.state === "ideal" || result.state === "marginal";
-    if (isGood && !isInTimeRange(time, { minTime, maxTime })) return;
+    if (!isInTimeRange(time, { minTime, maxTime })) return;
 
     const x = padding + (graphWidth / (dataPoints - 1)) * i;
     const width = i < dataPoints - 1 ? graphWidth / (dataPoints - 1) : 0;
@@ -785,47 +787,26 @@ function drawTemperatureGraph({
     graphHeight -
     (Math.min(wind, windScaleMax) / windScaleMax) * graphHeight;
 
-  // Config-driven line drawing
+  const percentScale = (percent) =>
+    padding + graphHeight - (percent / 100) * graphHeight;
+
+  // Lines for the metrics in the rules
   const lineConfigs = [
+    { metric: "cloud", data: cloudCover, scale: percentScale },
+    { metric: "precip", data: precipProb, scale: percentScale },
     {
-      data: cloudCover,
-      color: GRAPH_COLORS.cloud,
-      scale: (cloud) => padding + graphHeight - (cloud / 100) * graphHeight,
-    },
-    {
-      data: precipProb,
-      color: GRAPH_COLORS.precip,
-      scale: (precip) => padding + graphHeight - (precip / 100) * graphHeight,
-    },
-    {
+      metric: "temp",
       data: temps,
-      color: GRAPH_COLORS.temp,
       scale: (temp) =>
         padding + graphHeight - ((temp - minTemp) / tempRange) * graphHeight,
     },
-    {
-      data: windSpeed,
-      color: GRAPH_COLORS.wind,
-      scale: windScale,
-    },
-  ];
-  if (showGusts) {
-    lineConfigs.push({
-      data: windGusts,
-      color: GRAPH_COLORS.gust,
-      scale: windScale,
-    });
-  }
-  if (showHumidity) {
-    lineConfigs.push({
-      data: humidity,
-      color: GRAPH_COLORS.humidity,
-      scale: (percent) => padding + graphHeight - (percent / 100) * graphHeight,
-    });
-  }
+    { metric: "wind", data: windSpeed, scale: windScale },
+    { metric: "gust", data: windGusts, scale: windScale },
+    { metric: "humidity", data: humidity, scale: percentScale },
+  ].filter(({ metric }) => isShown(metric));
 
   lineConfigs.forEach((cfg) => {
-    drawLine(cfg.data, cfg.color, cfg.scale);
+    drawLine(cfg.data, GRAPH_COLORS[cfg.metric], cfg.scale);
   });
 
   // Helper function to draw points at specified hours
@@ -846,7 +827,7 @@ function drawTemperatureGraph({
 
   // Points at 3-hour intervals on the same lines
   lineConfigs.forEach((cfg) => {
-    drawPointsAtHours(cfg.data, cfg.color, cfg.scale);
+    drawPointsAtHours(cfg.data, GRAPH_COLORS[cfg.metric], cfg.scale);
   });
 
   // Draw time labels at midnight, 6am, 12pm, and 6pm
@@ -878,31 +859,23 @@ function drawTemperatureGraph({
 
   // Draw legend
   const legendY = padding + graphHeight + 35;
+  const hasGusts = isShown("gust");
+  const windLabel = hasGusts ? ` (0-${windScaleMax} mph)` : "";
   const legendItems = [
-    { color: GRAPH_COLORS.temp, label: "Temperature" },
-    { color: GRAPH_COLORS.cloud, label: "Cloud Cover" },
-    { color: GRAPH_COLORS.precip, label: "Precipitation %" },
-    {
-      color: GRAPH_COLORS.wind,
-      label: showGusts ? `Wind Speed (0-${windScaleMax} mph)` : "Wind Speed",
-    },
-  ];
-  if (showGusts) {
-    legendItems.push({
-      color: GRAPH_COLORS.gust,
-      label: `Wind Gusts (0-${windScaleMax} mph)`,
-    });
-  }
-  if (showHumidity) {
-    legendItems.push({ color: GRAPH_COLORS.humidity, label: "Humidity" });
-  }
-  const legendSpacing = legendItems.length > 4 ? 180 : 150;
+    { metric: "temp", label: "Temperature" },
+    { metric: "cloud", label: "Cloud Cover" },
+    { metric: "precip", label: "Precipitation %" },
+    { metric: "wind", label: `Wind Speed${windLabel}` },
+    { metric: "gust", label: `Wind Gusts${windLabel}` },
+    { metric: "humidity", label: "Humidity" },
+  ].filter(({ metric }) => isShown(metric));
+  const legendSpacing = hasGusts ? 180 : 150; // room for the longer labels
 
   ctx.font = "12px Arial";
   ctx.textAlign = "left";
   legendItems.forEach((item, i) => {
     const x = padding + legendSpacing * i;
-    ctx.fillStyle = item.color;
+    ctx.fillStyle = GRAPH_COLORS[item.metric];
     ctx.fillRect(x, legendY, 20, 3);
     ctx.fillStyle = "#eeeeee";
     ctx.fillText(item.label, x + 25, legendY + 4);

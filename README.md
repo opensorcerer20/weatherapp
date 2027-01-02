@@ -46,6 +46,12 @@ And here is one using current data:
 - **Ideal and limit ranges**: Each rule now has an ideal range and an acceptable limit, and every hour is shown as ideal, marginal, blocked or unknown based on its worst condition.
 - **Rule tables**: Each visual's conditions are now listed in a small table below its title, one per row with the color on the left.
 - **Cycling temperature**: Removed the 70°F limit from cycling, so only 75 to 95°F is ideal and other temperatures show as marginal during the day.
+- **Fewer visuals**: Reduced the page to cycling, roofing and sample data, with roofing set to 7am to 5pm and a gust range based on the new data requirements.
+- **Shading within hours**: Every kind of shading, including blocked and unknown, now only shows during each visual's hours.
+- **Stricter image tests**: The reference image tests now notice changes in the faint hour shading, which the default settings missed.
+- **Only relevant lines**: Each visual now only draws the weather conditions in its rules, including their legend entries and axis labels.
+- **Painting visual**: Brought back the live exterior painting visual, with its earlier rain, wind, humidity and temperature settings and new tests.
+- **Landscaping visual**: Brought back the live landscaping visual, with its earlier rain and temperature settings, severe weather note and new tests.
 
 ## potential v4
 

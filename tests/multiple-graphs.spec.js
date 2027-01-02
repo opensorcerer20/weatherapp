@@ -54,6 +54,21 @@ async function fakeWeatherService(route) {
   });
 }
 
+// Makes the forecast mild, apart from the given values: { hourIndex: { field: value } }
+function forecastMildExcept(hours) {
+  const mild = {
+    temperature_2m: 65,
+    cloud_cover: 100,
+    precipitation_probability: 0,
+    wind_speed_10m: 5,
+    wind_gusts_10m: 10,
+    relative_humidity_2m: 50,
+  };
+  for (const [field, value] of Object.entries(mild)) {
+    forecast[field] = sampleData.times.map((_, i) => hours[i]?.[field] ?? value);
+  }
+}
+
 // Replaces the page's graphs and draws them, as a page load would
 async function createGraphs(page, graphs) {
   await page.evaluate(async (graphs) => {
@@ -96,7 +111,7 @@ test("the page shows every graph", async ({ page }) => {
       ["cloud", 33, 38],
       ["temp?", 39, 39],
       ["temp?", 53, 53],
-      ["rain", 54, 65],
+      ["rain", 54, 63],
       ["temp?", 77, 79],
       ["wind", 80, 87],
     ]),
@@ -106,78 +121,135 @@ test("the page shows every graph", async ({ page }) => {
   );
 });
 
-test("each trade's graph shows its ideal, marginal and blocked hours", async ({
+test("roofing shows its ideal, marginal and blocked hours", async ({
   page,
 }) => {
   // Mild weather, except for one condition in each of these hours on the
-  // second day. Hour 29 is 8am.
+  // second day. Hour 28 is 7am and hour 38 is 5pm.
   const hours = {
-    29: { wind_gusts_10m: 15 },
+    27: { temperature_2m: 20 }, // before work
+    28: { wind_gusts_10m: 22.5 },
+    29: { wind_gusts_10m: 22.6 },
     30: { wind_gusts_10m: 25 },
-    31: { wind_gusts_10m: 25.1, wind_speed_10m: 14 },
-    32: { wind_speed_10m: 15.1 },
+    31: { wind_gusts_10m: 25.1 },
+    32: { precipitation_probability: 36 },
     33: { precipitation_probability: 40 },
     34: { precipitation_probability: 41 },
-    35: { precipitation_probability: 61 },
-    36: { relative_humidity_2m: 80 },
-    37: { relative_humidity_2m: 86 },
-    38: { temperature_2m: 91 },
-    39: { temperature_2m: 52 },
-    // At night, only blocked hours show
-    40: { temperature_2m: 33 },
-    41: { temperature_2m: 31.9 },
-    42: { temperature_2m: 27.9 },
+    35: { temperature_2m: 35 },
+    36: { temperature_2m: 32 },
+    37: { temperature_2m: 31.9 },
+    // No roofing rules for these
+    38: { wind_speed_10m: 50, relative_humidity_2m: 100 },
+    39: { precipitation_probability: 90 }, // after work
   };
-  const mild = {
-    temperature_2m: 65,
-    cloud_cover: 100,
-    precipitation_probability: 0,
-    wind_speed_10m: 5,
-    wind_gusts_10m: 10,
-    relative_humidity_2m: 50,
-  };
-  for (const [field, value] of Object.entries(mild)) {
-    forecast[field] = sampleData.times.map((_, i) => hours[i]?.[field] ?? value);
-  }
+  forecastMildExcept(hours);
   await page.goto(APP_URL);
   await expect(page.locator("#weather-graphs canvas")).toHaveCount(5);
   expect(requests).toHaveLength(1);
-  const allDaysIdeal = [
-    ["ideal", 5, 15],
-    ["ideal", 29, 39],
-    ["ideal", 53, 63],
-    ["ideal", 77, 87],
-  ];
 
   expect(await highlightsOf(page, HOURS, "weather-graph-2")).toEqual(
     expandRuns(HOURS, [
-      ...allDaysIdeal,
-      ["gust?", 30, 30],
+      ["ideal", 4, 14],
+      ["ideal", 28, 38],
+      ["ideal", 52, 62],
+      ["ideal", 76, 86],
+      ["gust?", 29, 30],
       ["gust", 31, 31],
       ["rain?", 33, 33],
-      ["rain", 34, 35],
-      ["cold", 41, 42],
+      ["rain", 34, 34],
+      ["cold?", 36, 36],
+      ["cold", 37, 37],
     ]),
   );
+});
+
+test("painting shows its ideal, marginal and blocked hours", async ({
+  page,
+}) => {
+  // Mild weather, except for one condition in each of these hours on the
+  // second and third days. Hours 29 and 53 are 8am, 39 and 63 are 6pm.
+  forecastMildExcept({
+    28: { relative_humidity_2m: 100 }, // before work
+    29: { relative_humidity_2m: 76 },
+    30: { relative_humidity_2m: 77 },
+    31: { relative_humidity_2m: 85 },
+    32: { relative_humidity_2m: 86 },
+    33: { wind_speed_10m: 13 },
+    34: { wind_speed_10m: 13.1 },
+    35: { wind_speed_10m: 15 },
+    36: { wind_speed_10m: 15.1 },
+    37: { precipitation_probability: 36 },
+    38: { precipitation_probability: 40 },
+    39: { precipitation_probability: 41 },
+    40: { precipitation_probability: 90 }, // after work
+    53: { temperature_2m: 55 },
+    54: { temperature_2m: 54.9 },
+    55: { temperature_2m: 50 },
+    56: { temperature_2m: 49.9 },
+    57: { temperature_2m: 81 },
+    58: { temperature_2m: 81.1 },
+    59: { temperature_2m: 90 },
+    60: { temperature_2m: 90.1 },
+    61: { wind_gusts_10m: 50 }, // no painting rule for gusts
+  });
+  await page.goto(APP_URL);
+  await expect(page.locator("#weather-graphs canvas")).toHaveCount(5);
+  expect(requests).toHaveLength(1);
+
   expect(await highlightsOf(page, HOURS, "weather-graph-3")).toEqual(
     expandRuns(HOURS, [
-      ...allDaysIdeal,
-      ["wind?", 31, 31],
-      ["wind", 32, 32],
-      ["rain?", 33, 33],
-      ["rain", 34, 35],
-      ["humidity?", 36, 36],
-      ["humidity", 37, 37],
-      ["temp", 38, 38],
-      ["cold?", 39, 39],
-      ["cold", 40, 42],
+      ["ideal", 5, 15],
+      ["ideal", 29, 39],
+      ["ideal", 53, 63],
+      ["ideal", 77, 87],
+      ["humidity?", 30, 31],
+      ["humidity", 32, 32],
+      ["wind?", 34, 35],
+      ["wind", 36, 36],
+      ["rain?", 38, 38],
+      ["rain", 39, 39],
+      ["cold?", 54, 55],
+      ["cold", 56, 56],
+      ["temp?", 58, 59],
+      ["temp", 60, 60],
     ]),
   );
+});
+
+test("landscaping shows its ideal, marginal and blocked hours", async ({
+  page,
+}) => {
+  // Mild weather, except for one condition in each of these hours on the
+  // second day. Hour 29 is 8am and hour 39 is 6pm.
+  forecastMildExcept({
+    28: { precipitation_probability: 90 }, // before work
+    29: { precipitation_probability: 54 },
+    30: { precipitation_probability: 55 },
+    31: { precipitation_probability: 60 },
+    32: { precipitation_probability: 61 },
+    33: { temperature_2m: 31 },
+    34: { temperature_2m: 30.9 },
+    35: { temperature_2m: 28 },
+    36: { temperature_2m: 27.9 },
+    // No landscaping rules for these
+    37: { wind_speed_10m: 50, wind_gusts_10m: 50 },
+    38: { relative_humidity_2m: 100 },
+    40: { temperature_2m: 10 }, // after work
+  });
+  await page.goto(APP_URL);
+  await expect(page.locator("#weather-graphs canvas")).toHaveCount(5);
+  expect(requests).toHaveLength(1);
+
   expect(await highlightsOf(page, HOURS, "weather-graph-4")).toEqual(
     expandRuns(HOURS, [
-      ...allDaysIdeal,
-      ["rain", 35, 35],
-      ["cold", 42, 42],
+      ["ideal", 5, 15],
+      ["ideal", 29, 39],
+      ["ideal", 53, 63],
+      ["ideal", 77, 87],
+      ["rain?", 30, 31],
+      ["rain", 32, 32],
+      ["cold?", 34, 35],
+      ["cold", 36, 36],
     ]),
   );
 });
@@ -198,15 +270,17 @@ test("gaps in the forecast show as unknown", async ({ page }) => {
   );
 });
 
-test("roofing and landscaping say that alerts are not included", async ({
-  page,
-}) => {
+test("roofing and landscaping say that alerts are not included", async ({ page }) => {
   await page.goto(APP_URL);
-  const note = "Severe weather alerts not included";
-  await expect(page.locator(".graph-note")).toHaveText([note, note]);
+  await expect(page.locator(".graph-note")).toHaveText([
+    "Severe weather alerts not included",
+    "Severe weather alerts not included",
+  ]);
   for (const title of ["Roofing", "Landscaping"]) {
     await expect(
-      page.locator(`h2:text-is("${title}") + .highlight-settings + .graph-note`),
+      page.locator(
+        `h2:text-is("${title}") + .highlight-settings + .graph-note`,
+      ),
     ).toHaveCount(1);
   }
 });
@@ -274,7 +348,14 @@ test("changing the location redraws every live graph only", async ({ page }) => 
   await page.click("#submit-location");
   await expect
     .poll(() => highlightsOf(page, HOURS, "weather-graph-2"))
-    .toEqual(expandRuns(HOURS, [["temp", 0, 94]]));
+    .toEqual(
+      expandRuns(HOURS, [
+        ["temp", 5, 15],
+        ["temp", 29, 39],
+        ["temp", 53, 63],
+        ["temp", 77, 87],
+      ]),
+    );
   expect(await highlightsOf(page, HOURS, "weather-graph-1")).toEqual(
     expandRuns(HOURS, [["ideal", 0, 94]]),
   );
@@ -354,6 +435,13 @@ test.describe("rules listed below each title", () => {
 
   test("match the page's settings", async ({ page }) => {
     await page.goto(APP_URL);
+    const hours = [
+      "8am to 6pm",
+      "7am to 5pm",
+      "8am to 6pm",
+      "8am to 6pm",
+      "8am to 6pm",
+    ];
     for (const [i, rules] of [
       [
         ["Rain", "–", "40% or less"],
@@ -363,7 +451,7 @@ test.describe("rules listed below each title", () => {
       ],
       [
         ["Rain", "36% or less", "40% or less"],
-        ["Wind gusts", "15 mph or less", "25 mph or less"],
+        ["Wind gusts", "22.5 mph or less", "25 mph or less"],
         ["Temperature", "35°F or more", "32°F or more"],
       ],
       [
@@ -386,7 +474,8 @@ test.describe("rules listed below each title", () => {
     ].entries()) {
       expect(await rowsOf(page, i + 1)).toEqual([
         ...rules,
-        ["All ideal", "8am to 6pm"],
+        ["All ideal"],
+        ["Hours", hours[i]],
       ]);
     }
   });
@@ -414,7 +503,8 @@ test.describe("rules listed below each title", () => {
     expect(await rowsOf(page, 1)).toEqual([
       ["Temperature", "0 to 10°F", "–"],
       ["Wind", "–", "any value"],
-      ["All ideal", "any time"],
+      ["All ideal"],
+      ["Hours", "any time"],
     ]);
     const swatches = rulesOf(page, 1).locator(".swatch");
     await expect(swatches.nth(0)).toHaveCSS("color", "rgb(0, 0, 255)");
@@ -429,7 +519,7 @@ test.describe("rules listed below each title", () => {
       [8, "8pm to 12am"],
     ]) {
       const rows = await rowsOf(page, graphNumber);
-      expect(rows.at(-1)).toEqual(["All ideal", text]);
+      expect(rows.at(-1)).toEqual(["Hours", text]);
     }
   });
 

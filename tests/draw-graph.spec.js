@@ -57,15 +57,81 @@ test.describe("sample data", () => {
     expect(await highlightsOf(page, 96)).toEqual(SAMPLE_HIGHLIGHTS);
   });
 
-  for (const [name, settings] of [
-    ["sample-states", SAMPLE_SETTINGS],
-    ["no-highlights", {}],
+  test("matches the reference image", async ({ page }) => {
+    await draw(page, sampleData, SAMPLE_SETTINGS);
+    await expect(page.locator("#test-graph canvas")).toHaveScreenshot(
+      "sample-states.png",
+    );
+  });
+});
+
+test.describe("metrics shown", () => {
+  const data = {
+    ...sampleData,
+    windGusts: sampleData.windSpeed.map((wind) => wind * 1.5),
+    humidity: sampleData.temps.map((temp) => 135 - temp),
+  };
+
+  // Reads which metrics have a line in the plot area, which are in the legend,
+  // and whether each side has axis labels
+  const drawnOn = (page) =>
+    page.evaluate(() => {
+      const canvas = document.querySelector("#test-graph canvas");
+      const ctx = canvas.getContext("2d");
+      const count = (x, y, width, height, isMatch) => {
+        const { data } = ctx.getImageData(x, y, width, height);
+        let total = 0;
+        for (let p = 0; p < data.length; p += 4) {
+          if (isMatch(data[p], data[p + 1], data[p + 2])) total++;
+        }
+        return total;
+      };
+      const metricsIn = (x, y, width, height, minimum) =>
+        Object.keys(GRAPH_COLORS).filter((metric) => {
+          const rgb = GRAPH_COLORS[metric]
+            .match(/[0-9a-f]{2}/g)
+            .map((hex) => parseInt(hex, 16));
+          return (
+            count(x, y, width, height, (...pixel) =>
+              pixel.every((channel, c) => channel === rgb[c]),
+            ) >= minimum
+          );
+        });
+      const isLight = (r, g, b) => r > 150 && g > 150 && b > 150;
+      return {
+        lines: metricsIn(40, 36, 1120, 268, 200),
+        legend: metricsIn(40, 334, 1120, 6, 40),
+        leftAxis: count(0, 30, 34, 280, isLight) > 0,
+        rightAxis: count(1166, 30, 34, 280, isLight) > 0,
+      };
+    });
+
+  for (const [metrics, leftAxis, rightAxis] of [
+    [["temp"], true, false],
+    [["cloud"], false, true],
+    [["precip"], false, true],
+    [["wind"], false, false],
+    [["gust"], false, false],
+    [["humidity"], false, true],
+    [["precip", "gust", "temp"], true, true], // roofing
+    [["temp", "cloud", "precip", "wind", "gust", "humidity"], true, true],
+    [[], false, false],
   ]) {
-    test(`matches the reference image: ${name}`, async ({ page }) => {
-      await draw(page, sampleData, settings);
-      await expect(page.locator("#test-graph canvas")).toHaveScreenshot(
-        `${name}.png`,
-      );
+    test(`are only those in the rules: ${metrics.join(", ") || "none"}`, async ({
+      page,
+    }) => {
+      // White limits nothing reaches, so shading can't be mistaken for a line
+      const rules = metrics.map((metric) => ({
+        metric,
+        limit: { max: 1000 },
+        color: "white",
+      }));
+      await draw(page, data, { rules });
+      const drawn = await drawnOn(page);
+      expect(drawn.lines.sort()).toEqual([...metrics].sort());
+      expect(drawn.legend.sort()).toEqual([...metrics].sort());
+      expect(drawn.leftAxis).toBe(leftAxis);
+      expect(drawn.rightAxis).toBe(rightAxis);
     });
   }
 });
@@ -248,20 +314,20 @@ test.describe("time limits", () => {
   const rules = [{ metric: "temp", ideal: { min: 60 }, limit: { min: 50 } }];
   const hoursOfDay = [0, 7, 8, 12, 18, 19, 22];
 
-  test("only ideal and marginal hours are limited", async ({ page }) => {
+  test("apply to every state", async ({ page }) => {
     const times = { minTime: "0800", maxTime: "1800" };
-    for (const [temp, atNight, byDay] of [
-      [70, null, "ideal"],
-      [55, null, "temp?"],
-      [40, "temp", "temp"],
-      [null, "unknown", "unknown"],
+    for (const [temp, state] of [
+      [70, "ideal"],
+      [55, "temp?"],
+      [40, "temp"],
+      [null, "unknown"],
     ]) {
       const hours = [7, 8, 18, 19].map((hour) => ({ hour, temp }));
       expect(await highlightsFor(page, hours, rules, times)).toEqual([
-        atNight,
-        byDay,
-        byDay,
-        atNight,
+        null,
+        state,
+        state,
+        null,
       ]);
     }
   });

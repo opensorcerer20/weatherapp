@@ -109,24 +109,19 @@ function expandRuns(hourCount, runs) {
 
 // Expected highlights for the sample data. Hour index 0 is Dec 8, 3am.
 const SAMPLE_HIGHLIGHTS = expandRuns(96, [
-  ["temp", 0, 1],
   ["ideal", 5, 5],
   ["wind?", 6, 10],
   ["ideal", 11, 15],
-  ["temp", 22, 26],
   ["temp?", 29, 29],
   ["cloud?", 30, 32],
   ["cloud", 33, 38],
   ["cloud?", 39, 39],
-  ["temp", 45, 50],
   ["rain?", 53, 56],
   ["rain", 57, 62],
   ["rain?", 63, 63],
-  ["temp", 69, 74],
   ["temp?", 77, 77],
   ["wind?", 78, 79],
   ["wind", 80, 87],
-  ["temp", 93, 94], // 95 should be too: see the last-hour known issue
 ]);
 
 module.exports = {

@@ -21,9 +21,9 @@ Current work is on **v3 only**: `index_v3.html` and `weatherapp_v3.js`. Leave v1
 - A rule is `{ metric, ideal, limit, color }`. `ideal` and `limit` are `{ min, max }` ranges of good and acceptable values (not problem values). They are inclusive, and `null` or omitted means no limit on that side. A rule needs at least one of them. A metric can be used in several rules, and `color` is optional.
 - `evaluateHour(rules, data, i)` checks every rule and returns `{ state, causes }`. **The worst state wins:** blocked (outside `limit`), unknown (missing value), marginal (outside `ideal`), ideal. `causes` lists every rule in that state.
 - Shading: blocked is solid and marginal is striped, in the color of the first cause listed. Unknown is gray hatching and ideal is yellow. Rule order only matters for which color shows when causes tie.
-- `minTime` and `maxTime` belong to the whole visual and only limit ideal and marginal shading; blocked and unknown hours always show. They are 24-hour `"HHMM"` strings with no default, and a `minTime` later than `maxTime` runs overnight.
+- `minTime` and `maxTime` belong to the whole visual, and nothing is shaded outside them. They are 24-hour `"HHMM"` strings with no default, and a `minTime` later than `maxTime` runs overnight.
 - Mistakes in a rule (unknown metric or option, invalid color or time, missing data) throw, so that graph shows an error.
-- Metrics: `temp`, `cloud`, `precip`, `wind`, `gust`, `humidity`. Gust and humidity lines only appear on graphs with rules for them, and graphs with gusts use a 0-40 mph wind scale instead of 0-20.
+- Metrics: `temp`, `cloud`, `precip`, `wind`, `gust`, `humidity`. Only metrics with a rule are drawn (line, legend entry and axis labels), and graphs with gusts use a 0-40 mph wind scale instead of 0-20.
 
 ## Tests
 
@@ -43,17 +43,27 @@ Done:
 6. Visuals for the phase 1 trades in `temp/weathergo_use_cases.md` (not in git): roofing, exterior painting, landscaping
 7. Rules in priority order with their own colors, replacing `highlightRanges`; yellow marks ideal hours
 8. Ideal and limit ranges with four states per hour (step 1 of `temp/plan_v3_01_revamp_input_vars.txt`, not in git), replacing the ordered min/max rules
+9. Reduced to three visuals (cycling, roofing, sample data), with all shading limited to each visual's hours
+10. Only metrics with a rule are drawn
+11. Exterior painting visual back, with its settings from 74f1240 (done before the minimum window, at the user's request)
+12. Landscaping visual back, with its settings from 74f1240
+
+The user is reviewing how well each visual fits its use case, so its settings may change.
+
+`temp/weathergo_visual_data_requirements.md` (not in git) is the current reference for signals, limits and rules. The ideal and limit model matches it.
 
 Next (wait for the user to ask):
-- The rest of `temp/plan_v3_01_revamp_input_vars.txt`: 2. work windows (minimum length, work hours, consecutive days), 3. rules that look before or after the work, 4. other views (heatmap, best-window finder, margin score, toggle)
-- Show overlapping problems: `evaluateHour` finds every cause, but the graph only shows the first one's color. The user wants this addressed soon; the heatmap in step 4 would do it.
-- Confirm the trades' ideal ranges with the user. Except for roofing gusts (15 mph, from the plan), they are placeholders about 10% inside each limit.
+- Minimum window: the shortest useful run of good hours, about 2 for cycling and 6 for trades. Settle the default view first (good windows or hazards).
 
-Later:
-- Let people specify the min and max values to highlight
+Set aside for now (the user wants to avoid jumping ahead):
+- Showing every cause in an hour: `evaluateHour` finds them all, but the graph only shows the first one's color
+- An automatic marginal buffer (such as 10%), marginal hours allowed in a window, day summaries, looking before or after the work, rain amounts, and other views such as a heatmap
+- Letting people specify the values themselves
 - Severe weather alerts (listed in the README under "potential future versions"). They need a second source such as api.weather.gov (US only, no key, callable from the browser), their own error handling, and a display for events with start and end times. If alerts can't load, say so rather than look all clear. Until then, roofing and landscaping carry a note that alerts aren't included.
 
 Known issues:
-- "Ideal" only considers the visual's own rules. It ignores metrics without a rule (such as wind for landscaping), severe weather alerts and rain later in the day.
+- Painting only checks rain hour by hour. Its "no rain in the next 4 hours" requirement needs the look-ahead set aside above.
+- Landscaping doesn't consider rain in the prior 24 hours (wet ground), a candidate requirement that needs the look-back set aside above.
+- "Ideal" only considers the visual's own rules. It ignores metrics without a rule (such as wind speed for roofing), severe weather alerts and rain later in the day.
 - The app always requests Central time but finds the current hour in the browser's time zone, so graphs can be wrong or fail to load elsewhere.
 - The last hour on the graph is never highlighted because its highlight has a width of 0. The user chose to leave this for now; it is recorded as a `test.fail()` test. Remove that marker when fixing it.

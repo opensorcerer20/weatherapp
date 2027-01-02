@@ -174,11 +174,11 @@
     // Add a visual by adding an item to this list.
     // ideal is the best range for a metric and limit is the acceptable range.
     // Every rule is checked and the worst result decides an hour's shading.
-    // minTime and maxTime are the hours when ideal and marginal can show.
+    // minTime and maxTime are the hours to shade.
     // All options are described above createWeatherGraphs in weatherapp_v3.js.
     //
-    // The trades' limits come from the use case notes. Except for roofing gusts,
-    // their ideal ranges are starting points, about 10% inside each limit.
+    // The trades' limits come from the use case notes. Their ideal ranges are
+    // starting points, about 10% inside each limit.
     createWeatherGraphs([
       {
         title: "Cycling (live weather)",
@@ -199,11 +199,11 @@
         title: "Roofing",
         data: "live",
         note: "Severe weather alerts not included",
-        minTime: "0800",
-        maxTime: "1800",
+        minTime: "0700",
+        maxTime: "1700",
         rules: [
           { metric: "precip", ideal: { max: 36 }, limit: { max: 40 } },
-          { metric: "gust", ideal: { max: 15 }, limit: { max: 25 } },
+          { metric: "gust", ideal: { max: 22.5 }, limit: { max: 25 } },
           {
             metric: "temp",
             ideal: { min: 35 },
@@ -227,7 +227,7 @@
             limit: { min: 50 },
             color: "white",
           },
-          { metric: "temp", ideal: { max: 81 }, limit: { max: 90 } },
+          { metric: "temp", ideal: { max: 81 }, limit: { max: 90 } }, // too hot
         ],
       },
       {
