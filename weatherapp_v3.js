@@ -144,14 +144,27 @@ function checkTimes({ minTime = null, maxTime = null }) {
   }
 }
 
+// Metrics a rule can use
+const EXPECTED_METRICS = Object.keys(METRICS);
+
+// Returns the rules with an expected metric, and logs a warning for each of the
+// others. name says which graph the rules belong to.
+function skipUnknownMetrics(rules, name) {
+  return rules.filter(({ metric }) => {
+    if (EXPECTED_METRICS.includes(metric)) return true;
+    console.warn(
+      `Skipped a rule in "${name}": unknown metric "${metric}". ` +
+        `Expected one of: ${EXPECTED_METRICS.join(", ")}`,
+    );
+    return false;
+  });
+}
+
 const RULE_OPTIONS = ["metric", "ideal", "limit", "color"];
 
-// Throws an error for a mistake in a rule, so it can't be silently ignored
+// Throws an error for any other mistake in a rule
 function checkRule(rule, data) {
   const { metric, ideal, limit } = rule;
-  if (!Object.hasOwn(METRICS, metric)) {
-    throw new Error(`Unknown metric "${metric}"`);
-  }
   for (const option of Object.keys(rule)) {
     if (!RULE_OPTIONS.includes(option)) {
       throw new Error(`Unknown option "${option}" in the ${metric} rule`);
@@ -168,7 +181,7 @@ function checkRule(rule, data) {
 }
 
 function ruleColor({ metric, color }) {
-  return color ?? METRICS[metric]?.color;
+  return color ?? METRICS[metric].color;
 }
 
 // States from worst to best
@@ -424,7 +437,7 @@ function createRuleTable({ rules = [], minTime, maxTime }) {
   };
   rules.forEach((rule) => {
     const { metric, ideal, limit } = rule;
-    const { label, unit } = METRICS[metric] || { label: metric, unit: "" };
+    const { label, unit } = METRICS[metric];
     addRow(
       ruleColor(rule),
       label,
@@ -488,6 +501,7 @@ let latestLiveDraw = 0;
     color   optional, any CSS color
 
   A rule needs ideal, limit or both. min and max are inclusive and optional.
+  A rule with an unknown metric is skipped, with a warning in the console.
 
   Only metrics with a rule are drawn: their lines, legend entries and axis labels.
 
@@ -502,7 +516,10 @@ function createWeatherGraphs(graphs) {
   container.replaceChildren();
   latestLiveDraw++; // ignore responses meant for the previous graphs
 
-  weatherGraphs = graphs.map((graph, i) => {
+  weatherGraphs = graphs.map((item, i) => {
+    const rules = skipUnknownMetrics(item.rules ?? [], item.title);
+    const graph = { ...item, rules };
+
     const title = document.createElement("h2");
     title.textContent = graph.title;
 
@@ -515,6 +532,14 @@ function createWeatherGraphs(graphs) {
       const note = document.createElement("p");
       note.className = "graph-note";
       note.textContent = graph.note;
+      container.append(note);
+    }
+    const skipped = (item.rules ?? []).filter((rule) => !rules.includes(rule));
+    if (skipped.length > 0) {
+      const names = new Set(skipped.map(({ metric }) => String(metric)));
+      const note = document.createElement("p");
+      note.className = "graph-note unknown-metrics";
+      note.textContent = `Unknown metrics skipped: ${[...names].join(", ")}`;
       container.append(note);
     }
     container.append(div);
@@ -670,6 +695,7 @@ function drawTemperatureGraph({
     humidity,
   };
   checkTimes({ minTime, maxTime });
+  rules = skipUnknownMetrics(rules, divId);
   rules.forEach((rule) => checkRule(rule, data));
 
   const isShown = (metric) => rules.some((rule) => rule.metric === metric);

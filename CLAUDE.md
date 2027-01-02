@@ -22,7 +22,7 @@ Current work is on **v3 only**: `index_v3.html` and `weatherapp_v3.js`. Leave v1
 - `evaluateHour(rules, data, i)` checks every rule and returns `{ state, causes }`. **The worst state wins:** blocked (outside `limit`), unknown (missing value), marginal (outside `ideal`), ideal. `causes` lists every rule in that state.
 - Shading: blocked is solid and marginal is striped, in the color of the first cause listed. Unknown is gray hatching and ideal is yellow. Rule order only matters for which color shows when causes tie.
 - `minTime` and `maxTime` belong to the whole visual, and nothing is shaded outside them. They are 24-hour `"HHMM"` strings with no default, and a `minTime` later than `maxTime` runs overnight.
-- Mistakes in a rule (unknown metric or option, invalid color or time, missing data) throw, so that graph shows an error.
+- A rule whose metric isn't in `EXPECTED_METRICS` (the keys of `METRICS`) is skipped with a console warning and a red note below the table, and isn't listed in the table. Other mistakes (unknown option, no range, invalid color or time, missing data) throw, so that graph shows an error.
 - Metrics: `temp`, `cloud`, `precip`, `wind`, `gust`, `humidity`. Only metrics with a rule are drawn (line, legend entry and axis labels), and graphs with gusts use a 0-40 mph wind scale instead of 0-20.
 
 ## Tests

@@ -52,6 +52,8 @@ And here is one using current data:
 - **Only relevant lines**: Each visual now only draws the weather conditions in its rules, including their legend entries and axis labels.
 - **Painting visual**: Brought back the live exterior painting visual, with its earlier rain, wind, humidity and temperature settings and new tests.
 - **Landscaping visual**: Brought back the live landscaping visual, with its earlier rain and temperature settings, severe weather note and new tests.
+- **Unknown metrics skipped**: A rule whose metric isn't in the list of expected metrics is now skipped with a warning in the console, instead of stopping its graph from loading.
+- **Unknown metrics note**: A red note below a visual's rules now lists any metrics that were skipped because they aren't recognized.
 
 ## potential v4
 

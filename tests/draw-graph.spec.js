@@ -371,7 +371,6 @@ test.describe("time limits", () => {
 test.describe("rule mistakes", () => {
   const limit = { max: 40 };
   for (const [name, rule, message] of [
-    ["unknown metric", { metric: "rain", limit }, 'Unknown metric "rain"'],
     ["no ranges", { metric: "precip" }, "needs an ideal or limit range"],
     [
       "the old format, where min and max marked a problem",

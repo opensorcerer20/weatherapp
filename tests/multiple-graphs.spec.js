@@ -550,9 +550,7 @@ test("a graph with a bad rule shows an error and doesn't stop the others", async
 }) => {
   await page.goto(APP_URL);
   await createGraphs(page, [
-    sample("Bad metric", {
-      rules: [{ metric: "rain", limit: { max: 40 } }],
-    }),
+    sample("No range", { rules: [{ metric: "precip" }] }),
     sample("Bad color", {
       rules: [{ metric: "temp", limit: { min: 40 }, color: "bleu" }],
     }),
@@ -561,6 +559,60 @@ test("a graph with a bad rule shows an error and doesn't stop the others", async
   for (const id of ["#weather-graph-1", "#weather-graph-2"]) {
     await expect(page.locator(id)).toHaveText("Error loading graph");
   }
+  expect(await highlightsOf(page, HOURS, "weather-graph-3")).toEqual(
+    SAMPLE_HIGHLIGHTS,
+  );
+});
+
+test("a rule with an unknown metric is skipped with a warning", async ({
+  page,
+}) => {
+  await page.goto(APP_URL);
+  await expect(page.locator("#weather-graphs canvas")).toHaveCount(5);
+  const warnings = [];
+  page.on("console", (message) => {
+    if (message.type() === "warning") warnings.push(message.text());
+  });
+
+  const limit = { max: 40 };
+  await createGraphs(page, [
+    live("Some", {
+      rules: [{ metric: "rain", limit }, ...RAIN_SETTINGS.rules],
+    }),
+    sample("All", {
+      // The second is built into every JavaScript object, but isn't a metric
+      rules: [{ metric: "Temp", limit }, { metric: "toString", limit }, { limit }],
+    }),
+    sample("None", SAMPLE_SETTINGS),
+  ]);
+
+  // One warning each, even though the rules are used for the table and graph
+  const expected = "Expected one of: temp, cloud, precip, wind, gust, humidity";
+  expect(warnings).toEqual([
+    `Skipped a rule in "Some": unknown metric "rain". ${expected}`,
+    `Skipped a rule in "All": unknown metric "Temp". ${expected}`,
+    `Skipped a rule in "All": unknown metric "toString". ${expected}`,
+    `Skipped a rule in "All": unknown metric "undefined". ${expected}`,
+  ]);
+
+  // A red note lists them, only on the graphs that have any
+  const notes = page.locator(".graph-note");
+  await expect(notes).toHaveText([
+    "Unknown metrics skipped: rain",
+    "Unknown metrics skipped: Temp, toString, undefined",
+  ]);
+  await expect(notes.first()).toHaveCSS("color", "rgb(255, 82, 82)");
+
+  // The other rules still work, and skipped ones aren't listed
+  const tables = page.locator(".highlight-settings");
+  await expect(tables.nth(0).locator("tbody tr")).toHaveCount(3);
+  await expect(tables.nth(1)).toHaveText("No highlights");
+  expect(await highlightsOf(page, HOURS, "weather-graph-1")).toEqual(
+    RAIN_HIGHLIGHTS,
+  );
+  expect(await highlightsOf(page, HOURS, "weather-graph-2")).toEqual(
+    NO_HIGHLIGHTS,
+  );
   expect(await highlightsOf(page, HOURS, "weather-graph-3")).toEqual(
     SAMPLE_HIGHLIGHTS,
   );
